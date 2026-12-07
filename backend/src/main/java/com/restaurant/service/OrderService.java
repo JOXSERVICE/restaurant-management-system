@@ -1,55 +1,64 @@
 package com.restaurant.service;
 
 import com.restaurant.domain.*;
-import com.restaurant.dto.ApiDtos.MenuItemResponse;
+import com.restaurant.dto.ApiDtos.OrderItemRequest;
+import com.restaurant.dto.ApiDtos.OrderItemResponse;
 import com.restaurant.dto.ApiDtos.OrderRequest;
 import com.restaurant.dto.ApiDtos.OrderResponse;
-import com.restaurant.repository.ChefRepository;
+import com.restaurant.dto.ApiDtos.AddOrderItemRequest;
 import com.restaurant.repository.CustomerRepository;
 import com.restaurant.repository.OrderRepository;
 import com.restaurant.repository.PaymentRepository;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class OrderService {
     private final OrderRepository orderRepository;
     private final CustomerRepository customerRepository;
-    private final ChefRepository chefRepository;
     private final MenuService menuService;
     private final PaymentRepository paymentRepository;
 
     public OrderService(OrderRepository orderRepository, CustomerRepository customerRepository,
-                       ChefRepository chefRepository, MenuService menuService,
+                       MenuService menuService,
                        PaymentRepository paymentRepository) {
         this.orderRepository = orderRepository;
         this.customerRepository = customerRepository;
-        this.chefRepository = chefRepository;
         this.menuService = menuService;
         this.paymentRepository = paymentRepository;
     }
 
     @Transactional
     public OrderResponse placeOrder(OrderRequest request) {
-        if (request.orderType() == OrderType.DINE_IN && request.tableNumber() == null) {
-            throw new IllegalArgumentException("tableNumber is required for DINE_IN orders");
+        if (request.orderType() == OrderType.DINE_IN && (request.tableNumber() == null || request.tableNumber() <= 0)) {
+            throw new IllegalArgumentException("A positive tableNumber is required for DINE_IN orders");
         }
-        if (request.orderType() == OrderType.TAKEAWAY && request.pickupTime() == null) {
-            throw new IllegalArgumentException("pickupTime is required for TAKEAWAY orders");
+        if (request.orderType() == OrderType.TAKEAWAY && request.pickupAt() == null) {
+            throw new IllegalArgumentException("pickupAt is required for TAKEAWAY orders");
         }
         Customer customer = customerRepository.findById(request.customerId())
                 .orElseThrow(() -> new NotFoundException("Customer " + request.customerId() + " was not found"));
-        List<MenuItem> items = menuService.findItems(request.items());
         Order order = request.orderType() == OrderType.DINE_IN
-                ? new DineInOrder(items, customer, request.tableNumber())
-                : new TakeawayOrder(items, customer, request.pickupTime());
-        Chef chef = chefRepository.findAll().stream().findFirst()
-                .orElseThrow(() -> new IllegalStateException("No chef is configured"));
-        order.setChef(chef);
+                ? new DineInOrder(customer, request.tableNumber())
+                : new TakeawayOrder(customer, request.pickupAt());
+        mergeRequestedItems(order, request.items());
+        if (order.getItems().isEmpty()) throw new IllegalArgumentException("An order must contain at least one menu item");
         Order saved = orderRepository.save(order);
         return toResponse(saved);
+    }
+
+    @Transactional
+    public OrderResponse addOrUpdateItem(Long id, AddOrderItemRequest request) {
+        Order order = requireOrderForUpdate(id);
+        if (order.getStatus() != OrderStatus.NEW) {
+            throw new IllegalArgumentException("Items can only be modified while an order is NEW");
+        }
+        order.addOrIncreaseItem(menuService.findAvailableItem(request.itemId()), request.quantity());
+        return toResponse(orderRepository.save(order));
     }
 
     @Transactional
@@ -60,28 +69,33 @@ public class OrderService {
 
     @Transactional
     public OrderResponse updateStatus(Long id, OrderStatus status) {
-        Order order = orderRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Order " + id + " was not found"));
-        if (order.getStatus() == OrderStatus.PAID && status != OrderStatus.PAID) {
-            throw new IllegalArgumentException("A paid order cannot be moved to another status");
+        if (status == OrderStatus.CANCELLED) return archiveNewOrder(id);
+        Order order = requireOrderForUpdate(id);
+        if (order.getStatus() == status) return toResponse(order);
+        throw new IllegalArgumentException("Order status changes must use the customer cancellation, chef, or payment workflow");
+    }
+
+    @Transactional
+    public OrderResponse archiveNewOrder(Long id) {
+        Order order = requireOrderForUpdate(id);
+        if (paymentRepository.existsByOrderOrderID(id)) {
+            throw new IllegalArgumentException("An order with a payment record cannot be deleted or cancelled");
         }
-        if (status == OrderStatus.PAID && order.getStatus() != OrderStatus.PAID) {
-            throw new IllegalArgumentException("An order can only become PAID through payment processing");
-        }
-        order.updateStatus(status);
+        order.cancel();
         return toResponse(orderRepository.save(order));
     }
 
     @Transactional
-    public void delete(Long id) {
-        Order order = orderRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Order " + id + " was not found"));
-        paymentRepository.findByOrderOrderID(id).ifPresent(payment -> {
-            order.setPayment(null);
-            paymentRepository.delete(payment);
-        });
-        paymentRepository.flush();
-        orderRepository.delete(order);
+    public OrderResponse cancelByCustomer(Long id, Long customerId) {
+        Order order = requireOrderForUpdate(id);
+        if (!order.getCustomer().getCustomerID().equals(customerId)) {
+            throw new NotFoundException("Order " + id + " was not found for this customer");
+        }
+        if (paymentRepository.existsByOrderOrderID(id)) {
+            throw new IllegalArgumentException("An order with a payment record cannot be cancelled");
+        }
+        order.cancel();
+        return toResponse(orderRepository.save(order));
     }
 
     @Transactional
@@ -100,13 +114,29 @@ public class OrderService {
                 .orElseThrow(() -> new NotFoundException("Order " + id + " was not found"));
     }
 
+    public Order requireOrderForUpdate(Long id) {
+        return orderRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Order " + id + " was not found"));
+    }
+
     public OrderResponse toResponse(Order order) {
         OrderType type = order instanceof DineInOrder ? OrderType.DINE_IN : OrderType.TAKEAWAY;
         Integer table = order instanceof DineInOrder dineIn ? dineIn.getTableNumber() : null;
-        var pickup = order instanceof TakeawayOrder takeaway ? takeaway.getPickupTime() : null;
-        List<MenuItemResponse> items = order.getItems().stream().map(menuService::toResponse).toList();
-        return new OrderResponse(order.getOrderID(), type, order.getStatus(), order.calculateTotal(),
-                table, pickup, order.getCreatedAt(), order.getCustomer().getCustomerID(),
-                order.getCustomer().getName(), items);
+        var pickup = order instanceof TakeawayOrder takeaway ? takeaway.getPickupAt() : null;
+        List<OrderItemResponse> items = order.getItems().stream()
+                .map(item -> new OrderItemResponse(item.getMenuItem().getItemID(), item.getItemNameSnapshot(),
+                        item.getUnitPrice(), item.getQuantity(), item.getLineTotal())).toList();
+        return new OrderResponse(order.getOrderID(), type, order.getStatus(), order.getTotal(),
+                table, pickup, order.getCreatedAt(), order.getCancelledAt(), order.getCustomer().getCustomerID(),
+                order.getCustomer().getName(), order.getChef() == null ? null : order.getChef().getChefID(), items);
+    }
+
+    private void mergeRequestedItems(Order order, List<OrderItemRequest> requestedItems) {
+        Map<Long, Integer> quantitiesByItem = new LinkedHashMap<>();
+        for (OrderItemRequest item : requestedItems) {
+            quantitiesByItem.merge(item.itemId(), item.quantity(), Integer::sum);
+        }
+        quantitiesByItem.forEach((itemId, quantity) ->
+                order.addOrIncreaseItem(menuService.findAvailableItem(itemId), quantity));
     }
 }

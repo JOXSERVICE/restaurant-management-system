@@ -1,44 +1,120 @@
 package com.restaurant.service;
 
 import com.restaurant.domain.MenuItem;
+import com.restaurant.domain.Menu;
+import com.restaurant.domain.Manager;
 import com.restaurant.dto.ApiDtos.MenuItemResponse;
+import com.restaurant.dto.ApiDtos.MenuItemRequest;
+import com.restaurant.dto.ApiDtos.MenuItemAvailabilityRequest;
+import com.restaurant.dto.ApiDtos.ManagerResponse;
+import com.restaurant.dto.ApiDtos.MenuResponse;
+import com.restaurant.repository.ManagerRepository;
+import com.restaurant.repository.MenuRepository;
 import com.restaurant.repository.MenuItemRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.math.BigDecimal;
 
 @Service
 public class MenuService {
     private final MenuItemRepository menuItemRepository;
+    private final MenuRepository menuRepository;
+    private final ManagerRepository managerRepository;
     private final Map<Long, MenuItem> itemsById = new HashMap<>();
 
-    public MenuService(MenuItemRepository menuItemRepository) {
+    public MenuService(MenuItemRepository menuItemRepository, MenuRepository menuRepository,
+                       ManagerRepository managerRepository) {
         this.menuItemRepository = menuItemRepository;
+        this.menuRepository = menuRepository;
+        this.managerRepository = managerRepository;
     }
 
     public synchronized List<MenuItemResponse> displayMenu() {
-        List<MenuItem> items = menuItemRepository.findAll().stream()
-                .sorted((a, b) -> a.getName().compareToIgnoreCase(b.getName()))
-                .toList();
-        itemsById.clear();
-        items.forEach(item -> itemsById.put(item.getItemID(), item));
-        return items.stream().map(this::toResponse).toList();
+        refreshLookup();
+        return itemsById.values().stream().sorted((a, b) -> a.getName().compareToIgnoreCase(b.getName()))
+                .map(this::toResponse).toList();
     }
 
-    public synchronized List<MenuItem> findItems(List<Long> ids) {
-        if (itemsById.size() != menuItemRepository.count()) {
-            displayMenu();
+    public synchronized List<MenuItemResponse> allItems() {
+        return menuItemRepository.findAllByOrderByNameAsc().stream().map(this::toResponse).toList();
+    }
+
+    public List<ManagerResponse> managers() {
+        return managerRepository.findAll().stream().map(manager ->
+                new ManagerResponse(manager.getManagerID(), manager.getName())).toList();
+    }
+
+    public List<MenuResponse> menus() {
+        return menuRepository.findAll().stream().map(menu -> new MenuResponse(menu.getMenuID())).toList();
+    }
+
+    public synchronized MenuItem create(MenuItemRequest request) {
+        Menu menu = menuRepository.findById(request.menuId())
+                .orElseThrow(() -> new NotFoundException("Menu " + request.menuId() + " was not found"));
+        Manager manager = requireManager(request.managerId());
+        MenuItem item = new MenuItem(request.name().trim(), request.description(), request.price(), menu, manager);
+        item.setInitialAvailability(request.available());
+        MenuItem saved = menuItemRepository.save(item);
+        refreshLookup();
+        return saved;
+    }
+
+    public synchronized MenuItem update(Long id, MenuItemRequest request) {
+        MenuItem item = menuItemRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Menu item " + id + " was not found"));
+        if (!item.getMenu().getMenuID().equals(request.menuId())) {
+            throw new IllegalArgumentException("Menu items cannot be moved to another menu after creation");
         }
-        return ids.stream().map(id -> {
-            MenuItem item = itemsById.get(id);
-            if (item == null) throw new NotFoundException("Menu item " + id + " was not found");
-            return item;
-        }).toList();
+        item.update(request.name().trim(), request.description(), request.price(),
+                request.available(), requireManager(request.managerId()));
+        MenuItem saved = menuItemRepository.save(item);
+        refreshLookup();
+        return saved;
+    }
+
+    public synchronized MenuItem setAvailability(Long id, MenuItemAvailabilityRequest request) {
+        MenuItem item = menuItemRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Menu item " + id + " was not found"));
+        item.setAvailability(request.available(), requireManager(request.managerId()));
+        MenuItem saved = menuItemRepository.save(item);
+        refreshLookup();
+        return saved;
+    }
+
+    public synchronized MenuItem deactivate(Long id, Long managerId) {
+        MenuItem item = menuItemRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Menu item " + id + " was not found"));
+        item.deactivate(requireManager(managerId));
+        MenuItem saved = menuItemRepository.save(item);
+        refreshLookup();
+        return saved;
+    }
+
+    public synchronized MenuItem findAvailableItem(Long id) {
+        refreshLookup();
+        MenuItem item = itemsById.get(id);
+        if (item == null) throw new NotFoundException("Active, available menu item " + id + " was not found");
+        return item;
     }
 
     public MenuItemResponse toResponse(MenuItem item) {
-        return new MenuItemResponse(item.getItemID(), item.getName(), item.getPrice());
+        return new MenuItemResponse(item.getItemID(), item.getName(), item.getDescription(), item.getPrice(),
+                item.isAvailable(), item.isActive(), item.getMenu().getMenuID(),
+                item.getCreatedByManager().getManagerID(),
+                item.getLastModifiedByManager() == null ? null : item.getLastModifiedByManager().getManagerID());
+    }
+
+    private Manager requireManager(Long managerId) {
+        return managerRepository.findById(managerId)
+                .orElseThrow(() -> new NotFoundException("Manager " + managerId + " was not found"));
+    }
+
+    private synchronized void refreshLookup() {
+        itemsById.clear();
+        menuItemRepository.findAllByActiveTrueAndAvailableTrueAndPriceGreaterThanOrderByNameAsc(BigDecimal.ZERO)
+                .forEach(item -> itemsById.put(item.getItemID(), item));
     }
 }

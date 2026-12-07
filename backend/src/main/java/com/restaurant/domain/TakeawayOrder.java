@@ -1,19 +1,18 @@
 package com.restaurant.domain;
 
-import jakarta.persistence.DiscriminatorValue;
-import jakarta.persistence.Entity;
-import java.time.LocalTime;
-import java.util.List;
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
 
 @Entity
 @DiscriminatorValue("TAKEAWAY")
 public class TakeawayOrder extends Order {
-    private LocalTime pickupTime;
+    @Column(name = "pickup_at")
+    private LocalDateTime pickupAt;
 
     protected TakeawayOrder() {}
-    public TakeawayOrder(List<MenuItem> items, Customer customer, LocalTime pickupTime) {
-        super(items, customer);
-        this.pickupTime = pickupTime;
+    public TakeawayOrder(Customer customer, LocalDateTime pickupAt) {
+        super(customer);
+        this.pickupAt = pickupAt;
     }
-    public LocalTime getPickupTime() { return pickupTime; }
+    public LocalDateTime getPickupAt() { return pickupAt; }
 }

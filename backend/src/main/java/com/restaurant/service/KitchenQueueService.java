@@ -2,10 +2,12 @@ package com.restaurant.service;
 
 import com.restaurant.domain.Order;
 import com.restaurant.domain.OrderStatus;
+import com.restaurant.domain.Chef;
 import com.restaurant.dto.ApiDtos.OrderResponse;
+import com.restaurant.repository.ChefRepository;
 import com.restaurant.repository.OrderRepository;
 import jakarta.annotation.PostConstruct;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayDeque;
@@ -16,11 +18,14 @@ import java.util.Queue;
 public class KitchenQueueService {
     private final OrderRepository orderRepository;
     private final OrderService orderService;
+    private final ChefRepository chefRepository;
     private final Queue<Long> kitchenQueue = new ArrayDeque<>();
 
-    public KitchenQueueService(OrderRepository orderRepository, OrderService orderService) {
+    public KitchenQueueService(OrderRepository orderRepository, OrderService orderService,
+                                ChefRepository chefRepository) {
         this.orderRepository = orderRepository;
         this.orderService = orderService;
+        this.chefRepository = chefRepository;
     }
 
     @PostConstruct
@@ -50,22 +55,19 @@ public class KitchenQueueService {
     }
 
     @Transactional
-    public synchronized OrderResponse prepare(Long id) {
-        Order order = orderService.requireOrder(id);
-        if (order.getStatus() != OrderStatus.NEW) {
-            throw new IllegalArgumentException("Only a NEW order can be prepared");
-        }
-        order.updateStatus(OrderStatus.PREPARING);
+    public synchronized OrderResponse prepare(Long id, Long chefId) {
+        Order order = orderService.requireOrderForUpdate(id);
+        Chef chef = chefRepository.findById(chefId)
+                .orElseThrow(() -> new NotFoundException("Chef " + chefId + " was not found"));
+        order.startPreparation(chef);
+        enqueue(id);
         return orderService.toResponse(orderRepository.save(order));
     }
 
     @Transactional
     public synchronized OrderResponse ready(Long id) {
-        Order order = orderService.requireOrder(id);
-        if (order.getStatus() != OrderStatus.PREPARING) {
-            throw new IllegalArgumentException("Only a PREPARING order can be marked READY");
-        }
-        order.updateStatus(OrderStatus.READY);
+        Order order = orderService.requireOrderForUpdate(id);
+        order.markReady();
         kitchenQueue.remove(id);
         return orderService.toResponse(orderRepository.save(order));
     }

@@ -9,16 +9,34 @@ function Shell({ children }) {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <Link className="brand" to="/customer">Table & Thyme<span>Restaurant Management</span></Link>
-        <nav aria-label="Role navigation">
-          <Link to="/customer">Customer</Link>
-          <Link to="/chef">Chef</Link>
-          <Link to="/cashier">Cashier</Link>
+        <Link className="brand" to="/workspace">Table & Thyme<span>Restaurant Management</span></Link>
+        <nav aria-label="Role navigation" className="workspace-nav">
+          <Link to="/workspace/customer">Customer</Link>
+          <Link to="/workspace/chef">Chef</Link>
+          <Link to="/workspace/cashier">Cashier</Link>
+          <Link to="/workspace/manager">Manager</Link>
           <Link to="/admin">Admin</Link>
+          <Link to="/login">Sign in</Link>
         </nav>
       </header>
       <main>{children}</main>
       <footer>Restaurant Management System</footer>
+    </div>
+  );
+}
+
+function ConfirmDialog({ title, message, confirmLabel, cancelLabel = 'Keep order', onConfirm, onCancel, busy = false }) {
+  return (
+    <div className="workspace-confirm-overlay" role="presentation">
+      <section className="workspace-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="workspace-confirm-title">
+        <span className="workspace-confirm-mark">!</span>
+        <h2 id="workspace-confirm-title">{title}</h2>
+        <p>{message}</p>
+        <div>
+          <button className="button secondary" onClick={onCancel} disabled={busy}>{cancelLabel}</button>
+          <button className="button danger" onClick={onConfirm} disabled={busy}>{busy ? 'Working…' : confirmLabel}</button>
+        </div>
+      </section>
     </div>
   );
 }
@@ -36,9 +54,13 @@ function CustomerPage() {
   const [customerId, setCustomerId] = useState('');
   const [orderType, setOrderType] = useState('DINE_IN');
   const [tableNumber, setTableNumber] = useState('');
-  const [pickupTime, setPickupTime] = useState('');
+  const [pickupAt, setPickupAt] = useState('');
   const [order, setOrder] = useState(null);
   const [paymentRequested, setPaymentRequested] = useState(false);
+  const [addItemId, setAddItemId] = useState('');
+  const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
+  const [orderBusy, setOrderBusy] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -60,7 +82,7 @@ function CustomerPage() {
   }, []);
 
   useEffect(() => {
-    if (!order || order.status === 'READY' || order.status === 'PAID') return undefined;
+    if (!order || order.status === 'PAID' || order.status === 'CANCELLED') return undefined;
     const timer = window.setInterval(async () => {
       try {
         const response = await api.get(`/orders/${order.orderId}`);
@@ -81,18 +103,22 @@ function CustomerPage() {
   async function placeOrder(event) {
     event.preventDefault();
     setError('');
+    setPlacingOrder(true);
     try {
       const response = await api.post('/orders', {
         customerId: Number(customerId),
         orderType,
-        items: Object.entries(cart).flatMap(([id, quantity]) => Array(quantity).fill(Number(id))),
-        ...(orderType === 'DINE_IN' ? { tableNumber: Number(tableNumber) } : { pickupTime }),
+        items: Object.entries(cart).map(([id, quantity]) => ({ itemId: Number(id), quantity })),
+        ...(orderType === 'DINE_IN' ? { tableNumber: Number(tableNumber) } : { pickupAt }),
       });
       setOrder(response.data);
       setCart({});
+      setAddItemId(String(menu[0]?.itemID || ''));
       setPaymentRequested(false);
     } catch (requestError) {
       setError(errorMessage(requestError));
+    } finally {
+      setPlacingOrder(false);
     }
   }
 
@@ -103,6 +129,40 @@ function CustomerPage() {
       setPaymentRequested(true);
     } catch (requestError) {
       setError(errorMessage(requestError));
+    }
+  }
+
+  async function addItemToOrder() {
+    if (!order || !addItemId) return;
+    setOrderBusy(true);
+    setError('');
+    try {
+      const response = await api.post(`/orders/${order.orderId}/items`, {
+        itemId: Number(addItemId),
+        quantity: 1,
+      });
+      setOrder(response.data);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
+  async function cancelOrder() {
+    if (!order) return;
+    setOrderBusy(true);
+    setError('');
+    try {
+      const response = await api.post(`/orders/${order.orderId}/cancel`, {
+        customerId: order.customerId,
+      });
+      setOrder(response.data);
+      setShowCancelConfirmation(false);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setOrderBusy(false);
     }
   }
 
@@ -125,12 +185,31 @@ function CustomerPage() {
           <h2>Order #{order.orderId}</h2>
           <div className="confirmation-row"><span>Order total</span><strong>{money(order.total)}</strong></div>
           <div className="confirmation-row"><span>Kitchen status</span><StatusBadge status={order.status} /></div>
-          {order.status === 'PAID' ? <p className="notice info">Payment complete. Your receipt is available from the cashier screen.</p> :
+          <div className="workspace-order-lines">
+            {order.items.map((item) => <div key={item.itemID}>
+              <span>{item.itemNameSnapshot} <small>× {item.quantity} · {money(item.unitPrice)} each</small></span>
+              <strong>{money(item.lineTotal)}</strong>
+            </div>)}
+          </div>
+          {order.status === 'NEW' && <div className="workspace-order-edit">
+            <label>Add another item
+              <select value={addItemId} onChange={(event) => setAddItemId(event.target.value)}>
+                {menu.map((item) => <option key={item.itemID} value={item.itemID}>{item.name} · {money(item.price)}</option>)}
+              </select>
+            </label>
+            <button className="button secondary" onClick={addItemToOrder} disabled={!addItemId || orderBusy}>Add item</button>
+            <button className="button danger" onClick={() => setShowCancelConfirmation(true)} disabled={orderBusy}>Cancel order</button>
+          </div>}
+          {order.status === 'PAID' ? <>
+            <p className="notice info">Payment committed. Your receipt is ready.</p>
+            <Link className="button primary wide" to={`/receipt/${order.orderId}`}>View receipt</Link>
+          </> :
+            order.status === 'CANCELLED' ? <p className="notice info">This order was cancelled and remains in the order history.</p> :
             readyToPay ? paymentRequested ?
               <><p className="notice info">Payment requested. Please complete payment at the cashier.</p>
-                <Link className="button primary wide" to={`/cashier?orderId=${order.orderId}`}>Continue to cashier</Link></> :
+                <Link className="button primary wide" to={`/workspace/cashier?orderId=${order.orderId}`}>Continue to cashier</Link></> :
               <button className="button primary wide" onClick={requestPayment}>Request payment</button> :
-              <p className="notice info">The kitchen is preparing your order. Payment is available when it is marked ready.</p>}
+              <p className="notice info">{order.status === 'NEW' ? 'Your order is in the kitchen queue.' : 'The kitchen is preparing your order. Payment is available when it is marked ready.'}</p>}
           <button className="button secondary" onClick={() => { setOrder(null); setPaymentRequested(false); }}>Start another order</button>
         </section>
       ) : (
@@ -176,13 +255,23 @@ function CustomerPage() {
               </fieldset>
               {orderType === 'DINE_IN' ?
                 <label>Table number<input required min="1" type="number" value={tableNumber} onChange={(event) => setTableNumber(event.target.value)} placeholder="e.g. 8" /></label> :
-                <label>Pickup time<input required type="time" value={pickupTime} onChange={(event) => setPickupTime(event.target.value)} /></label>}
+                <label>Pickup time<input required type="datetime-local" value={pickupAt} onChange={(event) => setPickupAt(event.target.value)} /></label>}
               <div className="checkout-total"><span>Total</span><strong>{money(total)}</strong></div>
-              <button className="button primary wide" disabled={!quantities || !customerId}>Place order <span aria-hidden="true">→</span></button>
+              <button className="button primary wide" disabled={!quantities || !customerId || placingOrder}>
+                {placingOrder ? 'Placing order…' : <>Place order <span aria-hidden="true">→</span></>}
+              </button>
             </form>
           </aside>
         </div>
       )}
+      {showCancelConfirmation && order && <ConfirmDialog
+        title={`Cancel order #${order.orderId}?`}
+        message="Cancellation is only allowed before kitchen preparation starts. This order will remain in history."
+        confirmLabel="Cancel order"
+        onConfirm={cancelOrder}
+        onCancel={() => setShowCancelConfirmation(false)}
+        busy={orderBusy}
+      />}
     </Shell>
   );
 }
@@ -193,6 +282,8 @@ function StatusBadge({ status }) {
 
 function ChefPage() {
   const [orders, setOrders] = useState([]);
+  const [chefs, setChefs] = useState([]);
+  const [chefId, setChefId] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -208,6 +299,11 @@ function ChefPage() {
 
   useEffect(() => {
     refresh();
+    api.get('/chefs').then((response) => {
+      const list = requireArray(response.data, 'Chefs');
+      setChefs(list);
+      setChefId(String(list[0]?.chefID || ''));
+    }).catch((requestError) => setError(errorMessage(requestError)));
     const timer = window.setInterval(refresh, 4000);
     return () => window.clearInterval(timer);
   }, []);
@@ -216,7 +312,8 @@ function ChefPage() {
     setBusy(true);
     setError('');
     try {
-      await api.put(`/chef/orders/${id}/${action}`);
+      const payload = action === 'prepare' ? { chefId: Number(chefId) } : {};
+      await api.put(`/chef/orders/${id}/${action}`, payload);
       await refresh();
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -229,7 +326,12 @@ function ChefPage() {
     <Shell>
       <section className="page-heading">
         <div><p className="eyebrow">KITCHEN</p><h1>Order queue</h1><p>Tickets are shown in the order they arrived.</p></div>
-        <div className="queue-count"><strong>{orders.length}</strong><span>active {orders.length === 1 ? 'ticket' : 'tickets'}</span></div>
+        <div className="workspace-role-select">
+          <label>Acting chef<select value={chefId} onChange={(event) => setChefId(event.target.value)}>
+            {chefs.map((chef) => <option key={chef.chefID} value={chef.chefID}>{chef.name}</option>)}
+          </select></label>
+          <div className="queue-count"><strong>{orders.length}</strong><span>active {orders.length === 1 ? 'ticket' : 'tickets'}</span></div>
+        </div>
       </section>
       <Notice error={error} />
       {orders.length === 0 ? <div className="empty-state"><span>✓</span><h2>All caught up</h2><p>New orders will appear here automatically.</p></div> :
@@ -239,10 +341,10 @@ function ChefPage() {
             <div className="ticket-content">
               <div className="ticket-title"><div><p className="eyebrow">{order.orderType.replace('_', ' ')}</p><h2>Order #{order.orderId}</h2></div><StatusBadge status={order.status} /></div>
               <p className="ticket-meta">{order.customerName} · {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-              <ul className="ticket-items">{order.items.map((item, idx) => <li key={`${item.itemID}-${idx}`}><span>{item.name}</span><span>{money(item.price)}</span></li>)}</ul>
-              {order.orderType === 'DINE_IN' ? <p className="ticket-meta">Table {order.tableNumber}</p> : <p className="ticket-meta">Pickup at {order.pickupTime}</p>}
+              <ul className="ticket-items">{order.items.map((item, idx) => <li key={`${item.itemID}-${idx}`}><span>{item.itemNameSnapshot} × {item.quantity}</span><span>{money(item.lineTotal)}</span></li>)}</ul>
+              {order.orderType === 'DINE_IN' ? <p className="ticket-meta">Table {order.tableNumber}</p> : <p className="ticket-meta">Pickup at {order.pickupAt}</p>}
               <div className="ticket-footer"><strong>{money(order.total)}</strong>
-                {order.status === 'NEW' ? <button className="button primary" disabled={busy} onClick={() => updateOrder(order.orderId, 'prepare')}>Prepare order</button> :
+                {order.status === 'NEW' ? <button className="button primary" disabled={busy || !chefId} onClick={() => updateOrder(order.orderId, 'prepare')}>Prepare order</button> :
                   <button className="button primary" disabled={busy} onClick={() => updateOrder(order.orderId, 'ready')}>Mark as ready</button>}
               </div>
             </div>
@@ -256,8 +358,10 @@ function CashierPage() {
   const [orders, setOrders] = useState([]);
   const [method, setMethod] = useState('CASH');
   const [cashReceived, setCashReceived] = useState('');
-  const [cardNumber, setCardNumber] = useState('');
+  const [cardLast4, setCardLast4] = useState('');
   const [selectedId, setSelectedId] = useState('');
+  const [lookupId, setLookupId] = useState('');
+  const [orderSearch, setOrderSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
@@ -287,6 +391,25 @@ function CashierPage() {
   }, []);
 
   const selectedOrder = orders.find((item) => String(item.orderId) === selectedId);
+  const visibleOrders = orders.filter((item) =>
+    String(item.orderId).includes(orderSearch.trim()));
+
+  async function lookupOrder(event) {
+    event.preventDefault();
+    setError('');
+    try {
+      const response = await api.get(`/orders/${lookupId}`);
+      if (response.data.status !== 'READY') {
+        setError(`Order #${lookupId} is ${response.data.status}; payment is only available for READY orders.`);
+        return;
+      }
+      setOrders((current) => current.some((item) => String(item.orderId) === String(response.data.orderId))
+        ? current : [response.data, ...current]);
+      setSelectedId(String(response.data.orderId));
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    }
+  }
 
   async function pay(event) {
     event.preventDefault();
@@ -297,7 +420,7 @@ function CashierPage() {
       const response = await api.post('/payments', {
         orderId: selectedOrder.orderId,
         method,
-        ...(method === 'CASH' ? { cashReceived: Number(cashReceived) } : { cardNumber }),
+        ...(method === 'CASH' ? { cashReceived: Number(cashReceived) } : { cardLast4 }),
       });
       navigate(`/receipt/${response.data.orderId}`);
     } catch (requestError) {
@@ -318,13 +441,21 @@ function CashierPage() {
         <div className="cashier-layout">
           <section className="pending-list">
             <h2>Pending orders</h2>
-            {orders.map((order) => <button key={order.orderId} className={`pending-order ${selectedId === String(order.orderId) ? 'active' : ''}`} onClick={() => setSelectedId(String(order.orderId))}>
-              <span><strong>Order #{order.orderId}</strong><small>{order.customerName} · {order.orderType.replace('_', ' ')}</small></span><strong>{money(order.total)}</strong>
-            </button>)}
+            <form className="cashier-lookup" onSubmit={lookupOrder}>
+              <label>Look up order ID<input required type="number" min="1" value={lookupId}
+                onChange={(event) => setLookupId(event.target.value)} placeholder="Order reference" /></label>
+              <button className="button secondary" type="submit">Verify ready</button>
+            </form>
+            <label className="cashier-search">Filter ready orders<input value={orderSearch}
+              onChange={(event) => setOrderSearch(event.target.value)} placeholder="Search by order ID" /></label>
+            {visibleOrders.length === 0 ? <p className="cashier-list-empty">No ready orders match this search.</p> :
+              visibleOrders.map((order) => <button key={order.orderId} className={`pending-order ${selectedId === String(order.orderId) ? 'active' : ''}`} onClick={() => setSelectedId(String(order.orderId))}>
+                <span><strong>Order #{order.orderId}</strong><small>{order.customerName} · {order.orderType.replace('_', ' ')}</small></span><strong>{money(order.total)}</strong>
+              </button>)}
           </section>
           {selectedOrder && <section className="panel payment-panel">
             <p className="eyebrow">ORDER #{selectedOrder.orderId}</p><h2>Process payment</h2>
-            <ul className="ticket-items">{selectedOrder.items.map((item, idx) => <li key={`${item.itemID}-${idx}`}><span>{item.name}</span><span>{money(item.price)}</span></li>)}</ul>
+            <ul className="ticket-items">{selectedOrder.items.map((item, idx) => <li key={`${item.itemID}-${idx}`}><span>{item.itemNameSnapshot} × {item.quantity}</span><span>{money(item.lineTotal)}</span></li>)}</ul>
             <div className="checkout-total"><span>Bill total</span><strong>{money(selectedOrder.total)}</strong></div>
             <form onSubmit={pay}>
               <fieldset><legend>Payment method</legend>
@@ -334,11 +465,209 @@ function CashierPage() {
                 </div>
               </fieldset>
               {method === 'CASH' ? <label>Cash received<input required min={selectedOrder.total} step="0.01" type="number" value={cashReceived} onChange={(event) => setCashReceived(event.target.value)} placeholder={money(selectedOrder.total)} /></label> :
-                <label>Card number<input required inputMode="numeric" pattern="[0-9]{12,19}" maxLength="19" value={cardNumber} onChange={(event) => setCardNumber(event.target.value.replace(/\D/g, ''))} placeholder="12–19 digits" /></label>}
+                <label>Card last four digits<input required inputMode="numeric" pattern="[0-9]{4}" maxLength="4" value={cardLast4} onChange={(event) => setCardLast4(event.target.value.replace(/\D/g, ''))} placeholder="1234" />
+                  <small className="cashier-card-note">The app never collects or stores a full card number, CVV, PIN, or token.</small>
+                </label>}
               <button className="button primary wide" disabled={busy}>{busy ? 'Processing…' : 'Pay & print receipt'}</button>
             </form>
           </section>}
         </div>}
+    </Shell>
+  );
+}
+
+function ManagerPage() {
+  const [items, setItems] = useState([]);
+  const [menus, setMenus] = useState([]);
+  const [managers, setManagers] = useState([]);
+  const [managerId, setManagerId] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [search, setSearch] = useState('');
+  const [form, setForm] = useState({
+    name: '', description: '', price: '', available: true, menuId: '', managerId: '',
+  });
+  const [pendingArchive, setPendingArchive] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function refresh() {
+    try {
+      const [itemsResponse, menusResponse, managersResponse] = await Promise.all([
+        api.get('/menu/items'), api.get('/menus'), api.get('/managers'),
+      ]);
+      const allItems = requireArray(itemsResponse.data, 'Menu items');
+      const menuList = requireArray(menusResponse.data, 'Menus');
+      const managerList = requireArray(managersResponse.data, 'Managers');
+      setItems(allItems);
+      setMenus(menuList);
+      setManagers(managerList);
+      setManagerId((current) => current || String(managerList[0]?.managerID || ''));
+      setForm((current) => ({
+        ...current,
+        menuId: current.menuId || String(menuList[0]?.menuID || ''),
+        managerId: current.managerId || String(managerList[0]?.managerID || ''),
+      }));
+      setError('');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { refresh(); }, []);
+
+  const filteredItems = items.filter((item) =>
+    `${item.name} ${item.description || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
+
+  function setField(name, value) {
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function editItem(item) {
+    setEditingId(item.itemID);
+    setForm({
+      name: item.name,
+      description: item.description || '',
+      price: String(item.price),
+      available: item.available,
+      menuId: String(item.menuID),
+      managerId: String(managerId || item.lastModifiedByManagerID || item.createdByManagerID),
+    });
+  }
+
+  function clearForm() {
+    setEditingId(null);
+    setForm({
+      name: '', description: '', price: '', available: true,
+      menuId: String(menus[0]?.menuID || ''), managerId: String(managerId || ''),
+    });
+  }
+
+  async function saveItem(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    const request = {
+      ...form,
+      price: Number(form.price),
+      menuId: Number(form.menuId),
+      managerId: Number(managerId || form.managerId),
+    };
+    try {
+      if (editingId) await api.put(`/menu/items/${editingId}`, request);
+      else await api.post('/menu/items', request);
+      setNotice(editingId ? 'Menu item updated.' : 'Menu item added.');
+      clearForm();
+      await refresh();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleAvailability(item) {
+    setError('');
+    try {
+      await api.patch(`/menu/items/${item.itemID}/availability`, {
+        available: !item.available,
+        managerId: Number(managerId),
+      });
+      setNotice(`${item.name} is now ${item.available ? 'unavailable' : 'available'}.`);
+      await refresh();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    }
+  }
+
+  async function deactivateItem() {
+    if (!pendingArchive) return;
+    try {
+      await api.delete(`/menu/items/${pendingArchive.itemID}?managerId=${managerId}`);
+      setNotice(`${pendingArchive.name} was deactivated; its order history is preserved.`);
+      setPendingArchive(null);
+      if (editingId === pendingArchive.itemID) clearForm();
+      await refresh();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    }
+  }
+
+  return (
+    <Shell>
+      <section className="page-heading">
+        <div><p className="eyebrow">MENU OPERATIONS</p><h1>Manager workspace</h1>
+          <p>Maintain menu prices and availability without removing historical items.</p></div>
+        <label className="workspace-role-select">Acting manager
+          <select value={managerId} onChange={(event) => {
+            setManagerId(event.target.value);
+            setForm((current) => ({ ...current, managerId: event.target.value }));
+          }}>
+            {managers.map((manager) => <option key={manager.managerID} value={manager.managerID}>{manager.name}</option>)}
+          </select>
+        </label>
+      </section>
+      <Notice error={error} info={notice} />
+      {loading ? <p className="loading">Loading menu records…</p> : <div className="manager-layout">
+        <section className="panel manager-form-panel">
+          <p className="eyebrow">{editingId ? 'EDIT MENU ITEM' : 'NEW MENU ITEM'}</p>
+          <h2>{editingId ? 'Update item' : 'Add an item'}</h2>
+          <form onSubmit={saveItem}>
+            <label>Name<input required maxLength="160" value={form.name}
+              onChange={(event) => setField('name', event.target.value)} placeholder="e.g. Truffle Mushroom Pizza" /></label>
+            <label>Description<textarea maxLength="1000" rows="3" value={form.description}
+              onChange={(event) => setField('description', event.target.value)} placeholder="Ingredients or a short menu description" /></label>
+            <label>Price<input required type="number" min="0.01" step="0.01" value={form.price}
+              onChange={(event) => setField('price', event.target.value)} /></label>
+            <label>Menu<select required disabled={Boolean(editingId)} value={form.menuId}
+              onChange={(event) => setField('menuId', event.target.value)}>
+              {menus.map((menu) => <option key={menu.menuID} value={menu.menuID}>Menu #{menu.menuID}</option>)}
+            </select></label>
+            <label className="manager-availability"><input type="checkbox" checked={form.available}
+              onChange={(event) => setField('available', event.target.checked)} /> Available to customers</label>
+            <div className="manager-form-actions">
+              <button className="button primary" disabled={saving || !managerId}>{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add menu item'}</button>
+              {editingId && <button className="button secondary" type="button" onClick={clearForm}>Cancel edit</button>}
+            </div>
+          </form>
+        </section>
+        <section className="manager-items-panel">
+          <div className="manager-list-heading">
+            <div><p className="eyebrow">MENU CATALOG</p><h2>Items <span>{filteredItems.length}</span></h2></div>
+            <input aria-label="Search menu items" value={search} onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search menu" />
+          </div>
+          {filteredItems.length === 0 ? <div className="empty-state"><h2>No matching items</h2><p>Try a different search.</p></div> :
+            <div className="manager-table-scroll"><table className="manager-table">
+              <thead><tr><th>ITEM</th><th>PRICE</th><th>AVAILABLE</th><th>ACTIVE</th><th>ACTIONS</th></tr></thead>
+              <tbody>{filteredItems.map((item) => <tr key={item.itemID}>
+                <td><strong>{item.name}</strong><small>{item.description || 'No description'}</small></td>
+                <td>{money(item.price)}</td>
+                <td><button className={`manager-toggle ${item.available ? 'on' : ''}`} onClick={() => toggleAvailability(item)}
+                  disabled={!item.active} aria-label={`${item.available ? 'Make unavailable' : 'Make available'}: ${item.name}`}>
+                  {item.available ? 'Available' : 'Unavailable'}
+                </button></td>
+                <td><span className={`manager-active-state ${item.active ? 'on' : ''}`}>{item.active ? 'Active' : 'Inactive'}</span></td>
+                <td><div className="manager-row-actions">
+                  <button className="button secondary" onClick={() => editItem(item)} disabled={!item.active}>Edit</button>
+                  {item.active && <button className="button danger" onClick={() => setPendingArchive(item)}>Deactivate</button>}
+                </div></td>
+              </tr>)}</tbody>
+            </table></div>}
+        </section>
+      </div>}
+      {pendingArchive && <ConfirmDialog
+        title={`Deactivate ${pendingArchive.name}?`}
+        message="This hides the item from customers while preserving all orders and receipts that reference it."
+        confirmLabel="Deactivate item"
+        cancelLabel="Keep active"
+        onConfirm={deactivateItem}
+        onCancel={() => setPendingArchive(null)}
+      />}
     </Shell>
   );
 }
@@ -358,20 +687,25 @@ function ReceiptPage() {
   return (
     <Shell>
       <section className="receipt-wrap">
-        <div className="receipt-actions"><Link className="button secondary" to="/cashier">← Cashier desk</Link><button className="button primary" onClick={() => window.print()}>Print receipt</button></div>
+        <div className="receipt-actions"><Link className="button secondary" to="/workspace/cashier">← Cashier desk</Link><button className="button primary" onClick={() => window.print()}>Print receipt</button></div>
         <article className="receipt">
           <div className="receipt-brand"><span className="brand-mark">T&T</span><p className="eyebrow">RESTAURANT RECEIPT</p><h1>Table & Thyme</h1></div>
           <div className="receipt-meta"><span>Receipt #{receipt.paymentId}</span><span>{new Date(receipt.paidAt).toLocaleString()}</span></div>
           <div className="receipt-meta"><span>Order #{receipt.orderId}</span><span>{receipt.customerName}</span></div>
           <hr />
-          {receipt.items.map((item, index) => <div className="receipt-line" key={`${item.itemID}-${index}`}><span>{item.name}</span><strong>{money(item.price)}</strong></div>)}
+          {receipt.items.map((item, index) => <div className="receipt-line" key={`${item.itemID}-${index}`}>
+            <span>{item.itemNameSnapshot} × {item.quantity}<small>{money(item.unitPrice)} each</small></span><strong>{money(item.lineTotal)}</strong>
+          </div>)}
           <hr />
           <div className="receipt-line total"><span>Total</span><strong>{money(receipt.total)}</strong></div>
           <div className="receipt-meta"><span>Payment</span><span>{receipt.paymentMethod}</span></div>
           {receipt.paymentMethod === 'CASH' ? <>
             <div className="receipt-meta"><span>Cash received</span><span>{money(receipt.cashReceived)}</span></div>
             <div className="receipt-meta"><span>Change</span><span>{money(receipt.change)}</span></div>
-          </> : <div className="receipt-meta"><span>Card</span><span>{receipt.cardNumber}</span></div>}
+          </> : <>
+            <div className="receipt-meta"><span>Card last four</span><span>•••• {receipt.cardLast4}</span></div>
+            <div className="receipt-meta"><span>Gateway reference</span><span>{receipt.gatewayReference}</span></div>
+          </>}
           <p className="receipt-thanks">Thank you. Enjoy your meal.</p>
         </article>
       </section>
@@ -382,14 +716,20 @@ function ReceiptPage() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/admin/login" replace />} />
-      <Route path="/admin/login" element={<AdminLogin />} />
+      <Route path="/" element={<Navigate to="/workspace" replace />} />
+      <Route path="/workspace" element={<CustomerPage />} />
+      <Route path="/workspace/customer" element={<CustomerPage />} />
+      <Route path="/workspace/chef" element={<ChefPage />} />
+      <Route path="/workspace/cashier" element={<CashierPage />} />
+      <Route path="/workspace/manager" element={<ManagerPage />} />
+      <Route path="/login" element={<AdminLogin />} />
       <Route path="/admin" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
-      <Route path="/customer" element={<CustomerPage />} />
-      <Route path="/chef" element={<ChefPage />} />
-      <Route path="/cashier" element={<CashierPage />} />
+      <Route path="/admin/login" element={<Navigate to="/login" replace />} />
+      <Route path="/customer" element={<Navigate to="/workspace/customer" replace />} />
+      <Route path="/chef" element={<Navigate to="/workspace/chef" replace />} />
+      <Route path="/cashier" element={<Navigate to="/workspace/cashier" replace />} />
       <Route path="/receipt/:orderId" element={<ReceiptPage />} />
-      <Route path="*" element={<Navigate to="/admin/login" replace />} />
+      <Route path="*" element={<Navigate to="/workspace" replace />} />
     </Routes>
   );
 }

@@ -1,21 +1,23 @@
 package com.restaurant.domain;
 
-import jakarta.persistence.DiscriminatorValue;
-import jakarta.persistence.Entity;
+import jakarta.persistence.*;
 
 @Entity
 @DiscriminatorValue("CARD")
 public class CardPayment extends Payment {
-    private String cardNumber;
+    @Column(name = "gateway_reference")
+    private String gatewayReference;
+
+    @Column(name = "card_last4", length = 4)
+    private String cardLast4;
 
     protected CardPayment() {}
-    public CardPayment(Order order, String cardNumber, Cashier cashier) {
-        super(order.getTotal(), order, cashier);
-        this.cardNumber = mask(cardNumber);
+    public CardPayment(Order order, java.math.BigDecimal amount, String gatewayReference,
+                       String cardLast4, Cashier cashier) {
+        super(amount, order, cashier);
+        this.gatewayReference = gatewayReference;
+        this.cardLast4 = cardLast4;
     }
-    public String getCardNumber() { return cardNumber; }
-
-    private String mask(String number) {
-        return "****" + number.substring(number.length() - 4);
-    }
+    public String getGatewayReference() { return gatewayReference; }
+    public String getCardLast4() { return cardLast4; }
 }

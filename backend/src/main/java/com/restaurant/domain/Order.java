@@ -8,6 +8,8 @@ import java.util.List;
 
 @Entity
 @Table(name = "restaurant_orders")
+@org.hibernate.annotations.Check(constraints =
+        "(status = 'CANCELLED' AND cancelled_at IS NOT NULL) OR (status <> 'CANCELLED' AND cancelled_at IS NULL)")
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
 @DiscriminatorColumn(name = "order_type")
 public abstract class Order {
@@ -22,18 +24,16 @@ public abstract class Order {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal total = BigDecimal.ZERO;
 
-    @ManyToMany(fetch = FetchType.EAGER)
-    @JoinTable(name = "order_menu_items",
-            joinColumns = @JoinColumn(name = "order_id"),
-            inverseJoinColumns = @JoinColumn(name = "item_id"))
-    private List<MenuItem> items = new ArrayList<>();
+    @OneToMany(mappedBy = "order", fetch = FetchType.EAGER, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    @OrderBy("orderItemID ASC")
+    private List<OrderItem> items = new ArrayList<>();
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "customer_id")
     private Customer customer;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "chef_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "chef_id")
     private Chef chef;
 
     @OneToOne(mappedBy = "order", fetch = FetchType.LAZY)
@@ -42,27 +42,62 @@ public abstract class Order {
     @Column(nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
     protected Order() {}
 
-    protected Order(List<MenuItem> items, Customer customer) {
-        this.items = new ArrayList<>(items);
+    protected Order(Customer customer) {
         this.customer = customer;
-        calculateTotal();
     }
 
     public BigDecimal calculateTotal() {
-        total = items.stream().map(MenuItem::getPrice).reduce(BigDecimal.ZERO, BigDecimal::add);
+        total = items.stream().map(OrderItem::getLineTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         return total;
     }
 
-    public void updateStatus(OrderStatus status) { this.status = status; }
+    public void addOrIncreaseItem(MenuItem menuItem, int quantity) {
+        if (quantity <= 0) throw new IllegalArgumentException("Quantity must be positive");
+        items.stream().filter(item -> item.getMenuItem().getItemID().equals(menuItem.getItemID()))
+                .findFirst()
+                .ifPresentOrElse(
+                        item -> item.addQuantity(quantity),
+                        () -> items.add(new OrderItem(this, menuItem, quantity)));
+        calculateTotal();
+    }
+
+    public void startPreparation(Chef assignedChef) {
+        if (status != OrderStatus.NEW) throw new IllegalArgumentException("Only a NEW order can be prepared");
+        if (items.isEmpty()) throw new IllegalArgumentException("An order must contain at least one item before preparation");
+        chef = assignedChef;
+        status = OrderStatus.PREPARING;
+    }
+
+    public void markReady() {
+        if (status != OrderStatus.PREPARING) throw new IllegalArgumentException("Only a PREPARING order can be marked READY");
+        status = OrderStatus.READY;
+    }
+
+    public void cancel() {
+        if (status != OrderStatus.NEW) throw new IllegalArgumentException("Only a NEW order can be cancelled");
+        status = OrderStatus.CANCELLED;
+        cancelledAt = LocalDateTime.now();
+    }
+
+    public void markPaid(BigDecimal authoritativeTotal) {
+        if (status != OrderStatus.READY) throw new IllegalArgumentException("Only a READY order can be paid");
+        total = authoritativeTotal;
+        status = OrderStatus.PAID;
+    }
+
     public Long getOrderID() { return orderID; }
     public OrderStatus getStatus() { return status; }
     public BigDecimal getTotal() { return total; }
-    public List<MenuItem> getItems() { return items; }
+    public List<OrderItem> getItems() { return items; }
     public Customer getCustomer() { return customer; }
+    public Chef getChef() { return chef; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public LocalDateTime getCancelledAt() { return cancelledAt; }
     public Payment getPayment() { return payment; }
     public void setPayment(Payment payment) { this.payment = payment; }
-    public void setChef(Chef chef) { this.chef = chef; }
 }

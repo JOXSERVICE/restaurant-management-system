@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import api, { errorMessage } from './api.js';
 
 const SESSION_KEY = 'restaurant-admin-session';
@@ -12,7 +12,7 @@ const STATUS_LABELS = {
   PAID: 'Completed',
   CANCELLED: 'Cancelled',
 };
-const EDITABLE_STATUSES = ['NEW', 'PREPARING', 'READY', 'CANCELLED'];
+const EDITABLE_STATUSES = ['CANCELLED'];
 
 function getSession() {
   try {
@@ -49,8 +49,10 @@ function normalizeStatus(value) {
 function normalizeItem(item, row = {}) {
   return {
     id: item?.itemID ?? item?.itemid ?? item?.itemId ?? item?.item_id ?? row.itemID ?? row.itemid ?? row.item_id,
-    name: item?.name ?? item?.itemName ?? item?.item_name ?? row.itemName ?? row.item_name ?? 'Menu item',
-    price: Number(item?.price ?? item?.itemPrice ?? item?.item_price ?? row.itemPrice ?? row.item_price ?? 0),
+    name: item?.itemNameSnapshot ?? item?.name ?? item?.itemName ?? item?.item_name ?? row.itemName ?? row.item_name ?? 'Menu item',
+    price: Number(item?.unitPrice ?? item?.price ?? item?.itemPrice ?? item?.item_price ?? row.itemPrice ?? row.item_price ?? 0),
+    quantity: Number(item?.quantity ?? row.quantity ?? 1),
+    lineTotal: Number(item?.lineTotal ?? 0),
   };
 }
 
@@ -66,7 +68,7 @@ function normalizeOrders(data) {
       status: normalizeStatus(row.status),
       total: Number(row.total ?? row.amount ?? 0),
       tableNumber: row.tableNumber ?? row.table_number ?? null,
-      pickupTime: row.pickupTime ?? row.pickup_time ?? null,
+      pickupTime: row.pickupAt ?? row.pickupTime ?? row.pickup_time ?? null,
       createdAt: row.createdAt ?? row.created_at ?? null,
       customerName: row.customerName ?? row.customer_name ?? row.customer?.name ?? '—',
       customerId: row.customerId ?? row.customer_id ?? row.customer?.customerID ?? null,
@@ -109,7 +111,7 @@ function formatDate(value) {
 }
 
 export function RequireAdmin({ children }) {
-  return getSession() ? children : <Navigate to="/admin/login" replace />;
+  return getSession() ? children : <Navigate to="/login" replace />;
 }
 
 export function AdminLogin() {
@@ -184,6 +186,7 @@ export function AdminLogin() {
           Demo access when the auth endpoint is unavailable:
           <strong> admin / admin1234</strong>
         </div>
+        <Link className="admin-login-back" to="/workspace">Return to restaurant workspace</Link>
       </main>
       <p className="admin-login-footer">A considered view of every service.</p>
     </div>
@@ -296,10 +299,13 @@ export function AdminDashboard() {
     const order = pendingDelete;
     setUpdating(order.id);
     try {
-      await api.delete(`/orders/${order.id}`);
-      setOrders((current) => current.filter((item) => item.id !== order.id));
-      if (selected?.id === order.id) setSelected(null);
-      setToast(`Order #${order.id} deleted.`);
+      const response = await api.delete(`/orders/${order.id}`);
+      const archived = normalizeOrders([response.data])[0];
+      if (archived) {
+        setOrders((current) => current.map((item) => item.id === order.id ? { ...item, ...archived } : item));
+        setSelected((current) => current?.id === order.id ? { ...current, ...archived } : current);
+      }
+      setToast(`Order #${order.id} archived as cancelled. Its history was retained.`);
       setPendingDelete(null);
     } catch (requestError) {
       setToast(errorMessage(requestError));
@@ -310,7 +316,7 @@ export function AdminDashboard() {
 
   function logout() {
     sessionStorage.removeItem(SESSION_KEY);
-    navigate('/admin/login', { replace: true });
+    navigate('/login', { replace: true });
   }
 
   const pendingCount = orders.filter((order) => order.status === 'NEW').length;
@@ -320,12 +326,16 @@ export function AdminDashboard() {
   return (
     <div className="admin-app">
       <aside className="admin-sidebar">
-        <a className="admin-sidebar-brand" href="/admin">
+        <Link className="admin-sidebar-brand" to="/admin">
           <span className="admin-brand-mark small">T<span>&</span>T</span>
           <span>Table & Thyme<small>Restaurant admin</small></span>
-        </a>
+        </Link>
         <p className="admin-sidebar-label">WORKSPACE</p>
         <div className="admin-sidebar-link active"><span className="admin-sidebar-icon">▦</span> Orders</div>
+        <Link className="admin-sidebar-link" to="/workspace"><span className="admin-sidebar-icon">⌂</span> Customer workspace</Link>
+        <Link className="admin-sidebar-link" to="/workspace/chef"><span className="admin-sidebar-icon">◈</span> Kitchen</Link>
+        <Link className="admin-sidebar-link" to="/workspace/cashier"><span className="admin-sidebar-icon">▤</span> Cashier</Link>
+        <Link className="admin-sidebar-link" to="/workspace/manager"><span className="admin-sidebar-icon">◇</span> Menu manager</Link>
         <div className="admin-sidebar-foot">
           <span className="admin-avatar">{(session?.username || 'A').slice(0, 1).toUpperCase()}</span>
           <span className="admin-user-copy"><strong>{session?.username || 'Admin'}</strong><small>{session?.mode === 'demo' ? 'Demo session' : 'Administrator'}</small></span>
@@ -405,21 +415,21 @@ export function AdminDashboard() {
                     {filteredOrders.map((order) => <tr key={order.id} onClick={() => setSelected(order)}>
                       <td><strong className="admin-order-id">#{order.id}</strong><small>{order.customerName}</small></td>
                       <td><span className={`admin-type-icon ${order.type === 'DINE_IN' ? 'dine' : 'takeaway'}`}>{order.type === 'DINE_IN' ? '⌂' : '↗'}</span>{orderTypeLabel(order.type)}</td>
-                      <td><div className="admin-item-names">{order.items.length ? order.items.map((item) => item.name).join(', ') : '—'}</div><small>{order.items.length} {order.items.length === 1 ? 'item' : 'items'}</small></td>
+                      <td><div className="admin-item-names">{order.items.length ? order.items.map((item) => `${item.name} × ${item.quantity}`).join(', ') : '—'}</div><small>{order.items.length} {order.items.length === 1 ? 'line' : 'lines'}</small></td>
                       <td>{formatDate(order.createdAt)}</td>
                       <td><strong>{money(order.total)}</strong></td>
                       <td><span className={`admin-status status-${order.status.toLowerCase()}`}><i />{statusLabel(order.status)}</span></td>
                       <td onClick={(event) => event.stopPropagation()}>
                         <div className="admin-row-actions">
-                          <select aria-label={`Update status for order ${order.id}`} value={order.status}
-                            disabled={updating === order.id || order.status === 'PAID'}
+                          {order.status === 'NEW' ? <select aria-label={`Update status for order ${order.id}`}
+                            value={order.status} disabled={updating === order.id}
                             onChange={(event) => updateStatus(order, event.target.value)}>
                             <option value={order.status}>{statusLabel(order.status)}</option>
-                            {EDITABLE_STATUSES.filter((status) => status !== order.status).map((status) =>
+                            {EDITABLE_STATUSES.map((status) =>
                               <option key={status} value={status}>{statusLabel(status)}</option>)}
-                          </select>
-                          <button aria-label={`Delete order ${order.id}`} title="Delete order" className="admin-delete-button"
-                            onClick={() => setPendingDelete(order)} disabled={updating === order.id}>×</button>
+                          </select> : <span className="admin-muted">—</span>}
+                          <button aria-label={`Archive order ${order.id}`} title="Archive new order" className="admin-delete-button"
+                            onClick={() => setPendingDelete(order)} disabled={updating === order.id || order.status !== 'NEW'}>×</button>
                         </div>
                       </td>
                     </tr>)}
@@ -449,7 +459,7 @@ export function AdminDashboard() {
           </div>
           <div className="admin-detail-items"><h3>Items <span>{selected.items.length}</span></h3>
             {selected.items.length ? selected.items.map((item, index) => <div className="admin-detail-item" key={`${item.id ?? item.name}-${index}`}>
-              <span>{item.name}<small>{item.id != null ? `Item #${item.id}` : 'Menu item'}</small></span><strong>{money(item.price)}</strong>
+              <span>{item.name}<small>{item.id != null ? `Item #${item.id} · quantity ${item.quantity}` : `Quantity ${item.quantity}`}</small></span><strong>{money(item.lineTotal || item.price * item.quantity)}</strong>
             </div>) : <p className="admin-muted">No item details were returned by the API.</p>}
           </div>
           <div className="admin-detail-total"><span>Order total</span><strong>{money(selected.total)}</strong></div>
@@ -460,21 +470,23 @@ export function AdminDashboard() {
               <p><span>Paid at</span><strong>{formatDate(paymentDetails.paidAt)}</strong></p>
               {paymentDetails.cashReceived != null && <p><span>Cash received</span><strong>{money(paymentDetails.cashReceived)}</strong></p>}
               {paymentDetails.change != null && <p><span>Change</span><strong>{money(paymentDetails.change)}</strong></p>}
-              {paymentDetails.cardNumber && <p><span>Card</span><strong>{paymentDetails.cardNumber}</strong></p>}
+              {paymentDetails.cardLast4 && <p><span>Card last four</span><strong>•••• {paymentDetails.cardLast4}</strong></p>}
+              {paymentDetails.gatewayReference && <p><span>Gateway reference</span><strong>{paymentDetails.gatewayReference}</strong></p>}
             </> : <p className="admin-muted">{paymentDetailsError || 'Loading payment details…'}</p>}
           </div>}
           <div className="admin-drawer-actions">
             <label>Status
-              <select value={selected.status} disabled={updating === selected.id || selected.status === 'PAID'}
+              <select value={selected.status} disabled={updating === selected.id || selected.status !== 'NEW'}
                 onChange={(event) => updateStatus(selected, event.target.value)}>
                 <option value={selected.status}>{statusLabel(selected.status)}</option>
-                {EDITABLE_STATUSES.filter((status) => status !== selected.status).map((status) =>
+                {selected.status === 'NEW' && EDITABLE_STATUSES.map((status) =>
                   <option key={status} value={status}>{statusLabel(status)}</option>)}
               </select>
             </label>
-            <button className="admin-button admin-button-danger" onClick={() => setPendingDelete(selected)}>Delete order</button>
+            <button className="admin-button admin-button-danger" onClick={() => setPendingDelete(selected)}
+              disabled={selected.status !== 'NEW'}>Archive order</button>
           </div>
-          {selected.status !== 'PAID' && <p className="admin-muted admin-payment-note">Payment details will appear here after the order is paid.</p>}
+          {selected.status !== 'PAID' &&           <p className="admin-muted admin-payment-note">Payment details will appear here after the order is paid.</p>}
         </section>
       </div>}
 
@@ -482,10 +494,10 @@ export function AdminDashboard() {
         <section className="admin-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title">
           <span className="admin-confirm-icon">!</span>
           <h2 id="delete-title">Delete order #{pendingDelete.id}?</h2>
-          <p>This action permanently removes the order and its payment record. It cannot be undone.</p>
+          <p>Only new, unpaid orders can be archived. This marks the order cancelled and preserves its history.</p>
           <div><button className="admin-button admin-button-quiet" onClick={() => setPendingDelete(null)}>Keep order</button>
             <button className="admin-button admin-button-danger" onClick={deleteOrder} disabled={updating === pendingDelete.id}>
-              {updating === pendingDelete.id ? 'Deleting…' : 'Delete order'}
+              {updating === pendingDelete.id ? 'Archiving…' : 'Archive order'}
             </button></div>
         </section>
       </div>}

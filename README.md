@@ -1,6 +1,6 @@
 # Restaurant Management System
 
-Restaurant ordering, kitchen preparation, cashier payment, and printed-receipt flows from the supplied UML/use-case, sequence, activity, and DFD diagrams. The application uses Spring Boot 3 / Java 17, React/Vite, and MySQL. There is no authentication or external card processor; the role switcher is navigation only and card details are masked before storage.
+Restaurant ordering, kitchen preparation, cashier payment, printed receipts, menu management, and order administration in a shared application. The stack is Spring Boot 3 / Java 17, React/Vite, and MySQL. Demo role navigation is not authorization; production requires backend authentication and role-based access control.
 
 ## Run locally
 
@@ -34,7 +34,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Set `VITE_API_URL` in `frontend/.env` to the backend API base URL (default in the example: `http://localhost:8080/api`). The server-side Spring CORS origin defaults to `http://localhost:5173`, configurable as `FRONTEND_ORIGIN`.
+Open `http://localhost:5173` for the customer workspace. The top navigation links Customer, Chef, Cashier, Manager, Admin, and Sign in views. Set `VITE_API_URL` in `frontend/.env` to the backend API base URL (default in the example: `http://localhost:8080/api`). CORS allows loopback and private-LAN HTTP origins for local development; set `FRONTEND_ORIGIN` to the explicit frontend origin for a public deployment or direct cross-origin API calls.
 
 ## Docker deployment
 
@@ -50,7 +50,7 @@ docker compose logs -f backend
 
 Open `http://localhost` (or the configured `FRONTEND_PORT`). The frontend nginx container serves the Vite build and proxies `/api/` to the backend. Compose waits for the MySQL health check before starting the backend. The backend uses the `prod` profile (`ddl-auto=update`; SQL logging off). For manual, non-Docker artifacts, use `cd backend && mvn package` and `cd frontend && npm install && npm run build`.
 
-The application opens on the Admin sign-in screen. When `/api/auth/login` is not implemented, use the demo-only credentials `admin` / `admin1234`; the session is kept in `sessionStorage` and cleared on logout. The demo sign-in is only a frontend convenience, not API authorization. The current backend order endpoints do not enforce authentication, so do not expose them publicly until real backend authentication and authorization have been configured.
+Visit `/login` to sign in to the Admin view. When `/api/auth/login` is not implemented, the demo-only credentials are `admin` / `admin1234`; the session is kept in `sessionStorage` and cleared on logout. Admin navigation links back to the operational workspace, and vice versa. Demo sign-in is only a frontend convenience, not API authorization. Backend endpoints do not enforce authentication, so do not expose them publicly until real backend authentication and authorization have been configured.
 
 For a public domain, point DNS to the server and configure the host reverse proxy/TLS to forward requests to the frontend's HTTP port. Preserve `/api/` when proxying so nginx can route API calls to the backend. `VITE_API_URL=/api` is a same-origin URL and is the recommended deployment setting. Set `FRONTEND_ORIGIN` to the public frontend origin if a separate origin calls the backend directly.
 
@@ -68,7 +68,7 @@ docker compose exec -T mysql sh -c 'exec mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWOR
 
 ## Data structures
 
-The menu service maintains a `HashMap<Long, MenuItem>` keyed by item ID for fast order-item lookup and refreshes it from the JPA repository when the menu is displayed or the cache is stale. Each order holds its selected menu items in a Java `List` (the persisted relationship is an order/menu-item join table). Kitchen tickets use an in-memory FIFO `Queue<Long>`; it is rebuilt from persisted NEW/PREPARING orders ordered by creation time on startup, and new tickets append to the tail. The database remains the source of truth. Menu display sorts names, and restaurant order listings sort by creation time.
+The menu service maintains a `HashMap<Long, MenuItem>` keyed by item ID for fast order-item lookup and refreshes it from the JPA repository when the menu is displayed or changed. Orders hold line items in a Java `List`; each persisted `OrderItem` records quantity, item-name snapshot, and unit-price snapshot. Kitchen tickets use an in-memory FIFO `Queue<Long>` rebuilt from persisted NEW/PREPARING orders in creation order at startup; the database remains the source of truth. Menu and order listings use sorting for stable display.
 
 ## API
 
@@ -78,19 +78,27 @@ All routes are relative to `/api`.
 |---|---|---|
 | GET | `/menu` | Display menu items |
 | GET | `/customers` | List seeded customers for order selection |
-| POST | `/orders` | Place DINE_IN (`tableNumber`) or TAKEAWAY (`pickupTime`) order |
+| POST | `/orders` | Place DINE_IN (`tableNumber`) or TAKEAWAY (`pickupAt`) order with item quantities |
 | GET | `/orders` | List orders, newest first |
 | GET | `/orders/{id}` | View an order/status |
-| PUT | `/orders/{id}/status` | Admin status update (`NEW`, `PREPARING`, `READY`, `CANCELLED`; payment alone sets `PAID`) |
-| DELETE | `/orders/{id}` | Delete an order and its payment record |
+| POST | `/orders/{id}/items` | Add/increase an item quantity while status is NEW |
+| POST | `/orders/{id}/cancel` | Customer cancels their own NEW, unpaid order |
+| PUT | `/orders/{id}/status` | Admin may cancel a NEW order; other transitions use chef/payment workflows |
+| DELETE | `/orders/{id}` | Archive as CANCELLED only when NEW and unpaid; retains order history |
 | GET | `/chef/orders` | View FIFO kitchen queue |
-| PUT | `/chef/orders/{id}/prepare` | NEW → PREPARING |
+| GET | `/chefs` | List available chef identities for the demo workspace |
+| PUT | `/chef/orders/{id}/prepare` | NEW → PREPARING with `{ "chefId": 1 }` |
 | PUT | `/chef/orders/{id}/ready` | PREPARING → READY |
+| GET | `/managers`, `/menus` | List manager/menu records |
+| GET | `/menu/items` | List active and inactive items for managers |
+| POST | `/menu/items` | Create an item with manager/menu ownership |
+| PUT | `/menu/items/{id}` | Update an item name, description, price, or availability |
+| PATCH | `/menu/items/{id}/availability` | Change customer availability |
+| DELETE | `/menu/items/{id}?managerId=1` | Logically deactivate an item; does not delete history |
 | GET | `/payments/pending` | List READY orders awaiting payment |
 | POST | `/payments/request` | Customer requests payment for a READY order |
-| POST | `/payments` | Pay by CASH or CARD; marks order PAID |
+| POST | `/payments` | Pay by CASH or CARD; recalculates snapshot total and marks order PAID |
 | GET | `/payments/{orderId}/receipt` | Retrieve the receipt |
-| POST | `/auth/login` | Optional admin login endpoint; expected request `{ "username": "...", "password": "..." }` |
 
 Example order:
 
@@ -98,12 +106,12 @@ Example order:
 {
   "customerId": 1,
   "orderType": "DINE_IN",
-  "items": [1, 2],
+  "items": [{ "itemId": 1, "quantity": 2 }, { "itemId": 2, "quantity": 1 }],
   "tableNumber": 8
 }
 ```
 
-Cash payment body: `{"orderId":1,"method":"CASH","cashReceived":30.00}`. Card payment body: `{"orderId":1,"method":"CARD","cardNumber":"4111111111111111"}`. A card number is validated and persisted only as a masked value with its last four digits. Payment is a demonstration workflow and does not authorize or charge a real card.
+Takeaway orders use an ISO local date-time `pickupAt`, for example `2026-03-19T18:30:00`. Cash payment body: `{"orderId":1,"method":"CASH","cashReceived":30.00}`. Card payment body: `{"orderId":1,"method":"CARD","cardLast4":"1234"}`. The API never accepts or stores a full card number, CVV, PIN, or raw token. The dev/demo gateway returns a demonstration approval reference and does not charge a real card; the prod profile rejects card payments until a real gateway adapter is configured. Gateway void/reconciliation safeguards prevent receipts from being returned for failed local commits.
 
 ## Diagram-to-implementation map
 
@@ -113,7 +121,9 @@ Cash payment body: `{"orderId":1,"method":"CASH","cashReceived":30.00}`. Card pa
 | Select items, calculate total, place DineInOrder / TakeawayOrder | `Order`, `DineInOrder`, `TakeawayOrder`, `POST /orders`; total is computed from persisted menu prices | Menu cart, order type, table number / pickup time, confirmation |
 | Customer order ownership; chef's orders | `Customer.orders`, `Order.chef`, FIFO `KitchenQueueService`; `GET /orders`, `GET /orders/{id}`, `GET /chef/orders` | Customer confirmation polling; chef queue |
 | Prepare order and mark ready | `OrderStatus`, `PUT /chef/orders/{id}/prepare`, `PUT /chef/orders/{id}/ready` | Chef actions “Prepare order” and “Mark as ready” |
-| Cashier processes cash/card, payment and receipt | `Cashier`, `Payment`, `CashPayment`, `CardPayment`; `GET /payments/pending`, `POST /payments/request`, `POST /payments`, `GET /payments/{orderId}/receipt` | Cashier payment form and printable receipt |
+| Cashier processes cash/card, payment and receipt | `Cashier`, `Payment`, `CashPayment`, `CardPayment`; transactionally recalculated totals and unique order payment; payment/receipt endpoints | Ready-order lookup, cash/card form, receipt only after commit |
+| Manager maintains menu | `Manager`, `MenuItem`, manager/menu CRUD and availability endpoints; logical deactivation preserves referenced rows | Manager workspace at `/workspace/manager` |
+| Admin searches, inspects, cancels and archives orders | Order list/status/archive endpoints; DELETE archives NEW/unpaid orders only | Admin dashboard at `/admin`, with navigation back to staff/customer workspaces |
 | DFD process 1.0: Display Menu; D1 Menu & Items | Menu service/repositories and `GET /menu` | Customer menu |
 | DFD process 2.0: Place Order & Calculate Total; D2 Orders | Order service/repository and `POST/GET /orders` | Customer ordering and confirmation |
 | DFD process 3.0: Manage Kitchen Preparation; kitchen ticket/order-ready status | Persisted order statuses and startup-rebuilt kitchen queue; chef endpoints | Auto-refreshing chef queue |
@@ -121,6 +131,6 @@ Cash payment body: `{"orderId":1,"method":"CASH","cashReceived":30.00}`. Card pa
 
 ## Persistence and tests
 
-JPA inheritance uses `SINGLE_TABLE` for both order types and both payment types. Hibernate `update` is configured for default, `dev`, and `prod` profiles; no schema mode drops data. The startup seeder independently checks repository counts before adding the menu, ten menu items, chef, cashier, and two customers. Connection acquisition retries up to five times and logs the attempted host, port, and username.
+JPA inheritance uses `SINGLE_TABLE` for both order types and both payment types. Hibernate `update` is configured for default, `dev`, and `prod` profiles; no schema mode drops data. The startup seeder independently checks repository counts before adding the menu, ten menu items, chef, cashier, manager, and two customers, backfills legacy item owners, enforces `created_by_manager_id NOT NULL`, and relaxes a legacy `chef_id NOT NULL` constraint so new orders can be created before a chef is assigned. If the legacy `order_menu_items` table exists, startup migrates its rows to snapshot-based `order_items` records without deleting the old data; repeated starts are idempotent. Connection acquisition retries up to five times and logs the attempted host, port, and username.
 
 Run backend tests with `cd backend && mvn test`; run a production frontend build with `cd frontend && npm run build`. Tests use H2 only in test scope; application runtime uses MySQL only.

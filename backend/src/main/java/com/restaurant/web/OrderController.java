@@ -2,6 +2,7 @@ package com.restaurant.web;
 
 import com.restaurant.dto.ApiDtos.OrderRequest;
 import com.restaurant.dto.ApiDtos.OrderResponse;
+import com.restaurant.dto.ApiDtos.OrderStatusRequest;
 import com.restaurant.service.KitchenQueueService;
 import com.restaurant.service.OrderService;
 import jakarta.validation.Valid;
@@ -29,4 +30,23 @@ public class OrderController {
     public List<OrderResponse> all() { return orderService.all(); }
     @GetMapping("/{id}")
     public OrderResponse get(@PathVariable Long id) { return orderService.get(id); }
+
+    @PutMapping("/{id}/status")
+    public OrderResponse updateStatus(@PathVariable Long id, @Valid @RequestBody OrderStatusRequest request) {
+        OrderResponse updated = orderService.updateStatus(id, request.status());
+        if (updated.status() == com.restaurant.domain.OrderStatus.NEW
+                || updated.status() == com.restaurant.domain.OrderStatus.PREPARING) {
+            kitchenQueueService.enqueue(id);
+        } else {
+            kitchenQueueService.remove(id);
+        }
+        return updated;
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        orderService.delete(id);
+        kitchenQueueService.remove(id);
+    }
 }

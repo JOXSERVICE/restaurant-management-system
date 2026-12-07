@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import api, { errorMessage } from './api.js';
+import api, { errorMessage, requireArray } from './api.js';
+import { AdminDashboard, AdminLogin, RequireAdmin } from './AdminApp.jsx';
 
 const money = (value) => `$${Number(value || 0).toFixed(2)}`;
 
@@ -8,11 +9,12 @@ function Shell({ children }) {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <Link className="brand" to="/">Table & Thyme<span>Restaurant Management</span></Link>
+        <Link className="brand" to="/customer">Table & Thyme<span>Restaurant Management</span></Link>
         <nav aria-label="Role navigation">
-          <Link to="/">Customer</Link>
+          <Link to="/customer">Customer</Link>
           <Link to="/chef">Chef</Link>
           <Link to="/cashier">Cashier</Link>
+          <Link to="/admin">Admin</Link>
         </nav>
       </header>
       <main>{children}</main>
@@ -47,9 +49,11 @@ function CustomerPage() {
   useEffect(() => {
     Promise.all([api.get('/menu'), api.get('/customers')])
       .then(([menuResponse, customerResponse]) => {
-        setMenu(menuResponse.data);
-        setCustomers(customerResponse.data);
-        setCustomerId(String(customerResponse.data[0]?.customerID || ''));
+        const menuItems = requireArray(menuResponse.data, 'Menu');
+        const customerList = requireArray(customerResponse.data, 'Customer');
+        setMenu(menuItems);
+        setCustomers(customerList);
+        setCustomerId(String(customerList[0]?.customerID || ''));
       })
       .catch((requestError) => setError(errorMessage(requestError)))
       .finally(() => setLoading(false));
@@ -195,7 +199,7 @@ function ChefPage() {
   async function refresh() {
     try {
       const response = await api.get('/chef/orders');
-      setOrders(response.data);
+      setOrders(requireArray(response.data, 'Chef orders'));
       setError('');
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -262,13 +266,14 @@ function CashierPage() {
   async function refresh() {
     try {
       const response = await api.get('/payments/pending');
-      setOrders(response.data);
+      const pendingOrders = requireArray(response.data, 'Pending payments');
+      setOrders(pendingOrders);
       setError('');
       const requested = searchParams.get('orderId');
       setSelectedId((current) => {
-        if (requested && response.data.some((item) => String(item.orderId) === requested)) return requested;
-        if (response.data.some((item) => String(item.orderId) === current)) return current;
-        return String(response.data[0]?.orderId || '');
+        if (requested && pendingOrders.some((item) => String(item.orderId) === requested)) return requested;
+        if (pendingOrders.some((item) => String(item.orderId) === current)) return current;
+        return String(pendingOrders[0]?.orderId || '');
       });
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -377,11 +382,14 @@ function ReceiptPage() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<CustomerPage />} />
+      <Route path="/" element={<Navigate to="/admin/login" replace />} />
+      <Route path="/admin/login" element={<AdminLogin />} />
+      <Route path="/admin" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
+      <Route path="/customer" element={<CustomerPage />} />
       <Route path="/chef" element={<ChefPage />} />
       <Route path="/cashier" element={<CashierPage />} />
       <Route path="/receipt/:orderId" element={<ReceiptPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/admin/login" replace />} />
     </Routes>
   );
 }

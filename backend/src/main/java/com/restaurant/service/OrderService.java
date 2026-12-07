@@ -4,10 +4,10 @@ import com.restaurant.domain.*;
 import com.restaurant.dto.ApiDtos.MenuItemResponse;
 import com.restaurant.dto.ApiDtos.OrderRequest;
 import com.restaurant.dto.ApiDtos.OrderResponse;
-import com.restaurant.repository.CashierRepository;
 import com.restaurant.repository.ChefRepository;
 import com.restaurant.repository.CustomerRepository;
 import com.restaurant.repository.OrderRepository;
+import com.restaurant.repository.PaymentRepository;
 import jakarta.transaction.Transactional;
 import org.springframework.stereotype.Service;
 
@@ -19,13 +19,16 @@ public class OrderService {
     private final CustomerRepository customerRepository;
     private final ChefRepository chefRepository;
     private final MenuService menuService;
+    private final PaymentRepository paymentRepository;
 
     public OrderService(OrderRepository orderRepository, CustomerRepository customerRepository,
-                       ChefRepository chefRepository, MenuService menuService) {
+                       ChefRepository chefRepository, MenuService menuService,
+                       PaymentRepository paymentRepository) {
         this.orderRepository = orderRepository;
         this.customerRepository = customerRepository;
         this.chefRepository = chefRepository;
         this.menuService = menuService;
+        this.paymentRepository = paymentRepository;
     }
 
     @Transactional
@@ -53,6 +56,32 @@ public class OrderService {
     public OrderResponse get(Long id) {
         return toResponse(orderRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Order " + id + " was not found")));
+    }
+
+    @Transactional
+    public OrderResponse updateStatus(Long id, OrderStatus status) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Order " + id + " was not found"));
+        if (order.getStatus() == OrderStatus.PAID && status != OrderStatus.PAID) {
+            throw new IllegalArgumentException("A paid order cannot be moved to another status");
+        }
+        if (status == OrderStatus.PAID && order.getStatus() != OrderStatus.PAID) {
+            throw new IllegalArgumentException("An order can only become PAID through payment processing");
+        }
+        order.updateStatus(status);
+        return toResponse(orderRepository.save(order));
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Order " + id + " was not found"));
+        paymentRepository.findByOrderOrderID(id).ifPresent(payment -> {
+            order.setPayment(null);
+            paymentRepository.delete(payment);
+        });
+        paymentRepository.flush();
+        orderRepository.delete(order);
     }
 
     @Transactional

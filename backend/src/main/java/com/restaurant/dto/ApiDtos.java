@@ -21,6 +21,7 @@ public final class ApiDtos {
             @NotEmpty List<@NotNull @Positive Long> items,
             @Positive Integer tableNumber,
             LocalTime pickupTime) {}
+    public record OrderStatusRequest(@NotNull OrderStatus status) {}
     public record OrderResponse(
             Long orderId, OrderType orderType, OrderStatus status, BigDecimal total,
             Integer tableNumber, LocalTime pickupTime, LocalDateTime createdAt,

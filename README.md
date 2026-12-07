@@ -50,6 +50,8 @@ docker compose logs -f backend
 
 Open `http://localhost` (or the configured `FRONTEND_PORT`). The frontend nginx container serves the Vite build and proxies `/api/` to the backend. Compose waits for the MySQL health check before starting the backend. The backend uses the `prod` profile (`ddl-auto=update`; SQL logging off). For manual, non-Docker artifacts, use `cd backend && mvn package` and `cd frontend && npm install && npm run build`.
 
+The application opens on the Admin sign-in screen. When `/api/auth/login` is not implemented, use the demo-only credentials `admin` / `admin1234`; the session is kept in `sessionStorage` and cleared on logout. The demo sign-in is only a frontend convenience, not API authorization. The current backend order endpoints do not enforce authentication, so do not expose them publicly until real backend authentication and authorization have been configured.
+
 For a public domain, point DNS to the server and configure the host reverse proxy/TLS to forward requests to the frontend's HTTP port. Preserve `/api/` when proxying so nginx can route API calls to the backend. `VITE_API_URL=/api` is a same-origin URL and is the recommended deployment setting. Set `FRONTEND_ORIGIN` to the public frontend origin if a separate origin calls the backend directly.
 
 Back up the named MySQL volume regularly. A straightforward logical backup is:
@@ -79,6 +81,8 @@ All routes are relative to `/api`.
 | POST | `/orders` | Place DINE_IN (`tableNumber`) or TAKEAWAY (`pickupTime`) order |
 | GET | `/orders` | List orders, newest first |
 | GET | `/orders/{id}` | View an order/status |
+| PUT | `/orders/{id}/status` | Admin status update (`NEW`, `PREPARING`, `READY`, `CANCELLED`; payment alone sets `PAID`) |
+| DELETE | `/orders/{id}` | Delete an order and its payment record |
 | GET | `/chef/orders` | View FIFO kitchen queue |
 | PUT | `/chef/orders/{id}/prepare` | NEW → PREPARING |
 | PUT | `/chef/orders/{id}/ready` | PREPARING → READY |
@@ -86,6 +90,7 @@ All routes are relative to `/api`.
 | POST | `/payments/request` | Customer requests payment for a READY order |
 | POST | `/payments` | Pay by CASH or CARD; marks order PAID |
 | GET | `/payments/{orderId}/receipt` | Retrieve the receipt |
+| POST | `/auth/login` | Optional admin login endpoint; expected request `{ "username": "...", "password": "..." }` |
 
 Example order:
 

@@ -86,6 +86,63 @@ class RestaurantFlowIntegrationTest {
     }
 
     @Test
+    void adminCanUpdateAnOrderStatusAndDeleteTheOrder() throws Exception {
+        JsonNode menu = objectMapper.readTree(http.getForObject("/api/menu", String.class));
+        long customerId = objectMapper.readTree(http.getForObject("/api/customers", String.class))
+                .get(0).get("customerID").asLong();
+        ResponseEntity<String> created = http.postForEntity("/api/orders",
+                Map.of("customerId", customerId, "orderType", "DINE_IN", "items",
+                        new long[]{menu.get(0).get("itemID").asLong()}, "tableNumber", 2), String.class);
+        long orderId = objectMapper.readTree(created.getBody()).get("orderId").asLong();
+
+        ResponseEntity<String> updated = http.exchange("/api/orders/" + orderId + "/status", HttpMethod.PUT,
+                new HttpEntity<>(Map.of("status", "CANCELLED")), String.class);
+        assertThat(updated.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(objectMapper.readTree(updated.getBody()).get("status").asText()).isEqualTo("CANCELLED");
+
+        assertThat(http.exchange("/api/orders/" + orderId, HttpMethod.DELETE, null, String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(http.getForEntity("/api/orders/" + orderId, String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void deletingPaidOrderAlsoRemovesItsPaymentRecord() throws Exception {
+        JsonNode menu = objectMapper.readTree(http.getForObject("/api/menu", String.class));
+        long customerId = objectMapper.readTree(http.getForObject("/api/customers", String.class))
+                .get(0).get("customerID").asLong();
+        ResponseEntity<String> created = http.postForEntity("/api/orders",
+                Map.of("customerId", customerId, "orderType", "DINE_IN", "items",
+                        new long[]{menu.get(0).get("itemID").asLong()}, "tableNumber", 3), String.class);
+        long orderId = objectMapper.readTree(created.getBody()).get("orderId").asLong();
+        http.exchange("/api/chef/orders/" + orderId + "/prepare", HttpMethod.PUT, null, String.class);
+        http.exchange("/api/chef/orders/" + orderId + "/ready", HttpMethod.PUT, null, String.class);
+        assertThat(http.postForEntity("/api/payments",
+                Map.of("orderId", orderId, "method", "CASH", "cashReceived", 50.00), String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        assertThat(http.exchange("/api/orders/" + orderId, HttpMethod.DELETE, null, String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(http.getForEntity("/api/payments/" + orderId + "/receipt", String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void allowsOrderRequestsFromViteUsingEitherLoopbackHostname() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setOrigin("http://127.0.0.1:5173");
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        HttpEntity<String> request = new HttpEntity<>(
+                "{\"customerId\":1,\"orderType\":\"DINE_IN\",\"items\":[1]}", headers);
+
+        ResponseEntity<String> response = http.postForEntity("/api/orders", request, String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getHeaders().getAccessControlAllowOrigin()).isEqualTo("http://127.0.0.1:5173");
+        assertThat(response.getBody()).contains("tableNumber is required");
+    }
+
+    @Test
     void supportsTakeawayCardPaymentAndMasksCardNumberInReceipt() throws Exception {
         JsonNode menu = objectMapper.readTree(http.getForObject("/api/menu", String.class));
         long customerId = objectMapper.readTree(http.getForObject("/api/customers", String.class))

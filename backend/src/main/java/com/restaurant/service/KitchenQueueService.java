@@ -35,6 +35,10 @@ public class KitchenQueueService {
         if (!kitchenQueue.contains(orderId)) kitchenQueue.add(orderId);
     }
 
+    public synchronized void remove(Long orderId) {
+        kitchenQueue.remove(orderId);
+    }
+
     @Transactional
     public synchronized List<OrderResponse> viewOrders() {
         return kitchenQueue.stream()

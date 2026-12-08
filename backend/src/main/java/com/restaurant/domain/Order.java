@@ -19,7 +19,7 @@ public abstract class Order {
     private Long orderID;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 20, columnDefinition = "varchar(20)")
     private OrderStatus status = OrderStatus.NEW;
 
     @Column(nullable = false, precision = 10, scale = 2)

@@ -16,4 +16,5 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     List<Order> findByStatusInOrderByCreatedAtAsc(Collection<OrderStatus> statuses);
     List<Order> findAllByOrderByCreatedAtDesc();
     List<Order> findByStatusOrderByCreatedAtAsc(OrderStatus status);
+    Optional<Order> findByOrderIDAndTrackingCode(Long orderId, String trackingCode);
 }

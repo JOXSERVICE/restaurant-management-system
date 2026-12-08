@@ -104,7 +104,12 @@ public class MenuService {
         return new MenuItemResponse(item.getItemID(), item.getName(), item.getDescription(), item.getPrice(),
                 item.isAvailable(), item.isActive(), item.getMenu().getMenuID(),
                 item.getCreatedByManager().getManagerID(),
-                item.getLastModifiedByManager() == null ? null : item.getLastModifiedByManager().getManagerID());
+                item.getLastModifiedByManager() == null ? null : item.getLastModifiedByManager().getManagerID(),
+                item.getCategory() == null ? null : item.getCategory().getCategoryID(),
+                item.getCategory() == null ? null : item.getCategory().getName(),
+                item.getImageUrl(), item.getThumbnailUrl(), item.getTags(), item.getAllergens(),
+                item.getPrepTimeMinutes(), item.getCalories(), item.isChefsPick(), item.isTodaysSpecial(),
+                item.getSortOrder(), item.getDailyLimit(), item.getSoldTodayCount(), item.getStatus());
     }
 
     private Manager requireManager(Long managerId) {

@@ -9,6 +9,7 @@ import com.restaurant.dto.ApiDtos.AddOrderItemRequest;
 import com.restaurant.repository.CustomerRepository;
 import com.restaurant.repository.OrderRepository;
 import com.restaurant.repository.PaymentRepository;
+import com.restaurant.repository.MenuRepository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
@@ -22,14 +23,17 @@ public class OrderService {
     private final CustomerRepository customerRepository;
     private final MenuService menuService;
     private final PaymentRepository paymentRepository;
+    private final MenuRepository menuRepository;
 
     public OrderService(OrderRepository orderRepository, CustomerRepository customerRepository,
                        MenuService menuService,
-                       PaymentRepository paymentRepository) {
+                       PaymentRepository paymentRepository,
+                       MenuRepository menuRepository) {
         this.orderRepository = orderRepository;
         this.customerRepository = customerRepository;
         this.menuService = menuService;
         this.paymentRepository = paymentRepository;
+        this.menuRepository = menuRepository;
     }
 
     @Transactional
@@ -40,8 +44,18 @@ public class OrderService {
         if (request.orderType() == OrderType.TAKEAWAY && request.pickupAt() == null) {
             throw new IllegalArgumentException("pickupAt is required for TAKEAWAY orders");
         }
-        Customer customer = customerRepository.findById(request.customerId())
-                .orElseThrow(() -> new NotFoundException("Customer " + request.customerId() + " was not found"));
+        Customer customer;
+        if (request.customerId() != null) {
+            customer = customerRepository.findById(request.customerId())
+                    .orElseThrow(() -> new NotFoundException("Customer " + request.customerId() + " was not found"));
+        } else {
+            String guestName = request.customerName() == null || request.customerName().isBlank()
+                    ? "Guest" : request.customerName().trim();
+            customer = customerRepository.findByNameIgnoreCase(guestName)
+                    .orElseGet(() -> customerRepository.save(
+                            new Customer(guestName, menuRepository.findAll().stream().findFirst()
+                                    .orElseThrow(() -> new IllegalStateException("No menu configured")))));
+        }
         Order order = request.orderType() == OrderType.DINE_IN
                 ? new DineInOrder(customer, request.tableNumber())
                 : new TakeawayOrder(customer, request.pickupAt());
@@ -86,8 +100,13 @@ public class OrderService {
     }
 
     @Transactional
-    public OrderResponse cancelByCustomer(Long id, Long customerId) {
+    public OrderResponse cancelByCustomer(Long id, Long customerId, String trackingCode) {
         Order order = requireOrderForUpdate(id);
+        if (customerId == null || !order.getCustomer().getCustomerID().equals(customerId)
+                || (trackingCode != null
+                && !trackingCode.trim().equalsIgnoreCase(order.getTrackingCode()))) {
+            throw new NotFoundException("Order " + id + " was not found for this customer");
+        }
         if (!order.getCustomer().getCustomerID().equals(customerId)) {
             throw new NotFoundException("Order " + id + " was not found for this customer");
         }
@@ -128,7 +147,8 @@ public class OrderService {
                         item.getUnitPrice(), item.getQuantity(), item.getLineTotal())).toList();
         return new OrderResponse(order.getOrderID(), type, order.getStatus(), order.getTotal(),
                 table, pickup, order.getCreatedAt(), order.getCancelledAt(), order.getCustomer().getCustomerID(),
-                order.getCustomer().getName(), order.getChef() == null ? null : order.getChef().getChefID(), items);
+                order.getCustomer().getName(), order.getChef() == null ? null : order.getChef().getChefID(), items,
+                order.getTrackingCode());
     }
 
     private void mergeRequestedItems(Order order, List<OrderItemRequest> requestedItems) {

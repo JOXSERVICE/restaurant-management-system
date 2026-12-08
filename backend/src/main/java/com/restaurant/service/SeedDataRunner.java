@@ -7,9 +7,12 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.security.SecureRandom;
 
 @Component
 public class SeedDataRunner implements CommandLineRunner {
@@ -21,11 +24,24 @@ public class SeedDataRunner implements CommandLineRunner {
     private final ManagerRepository managerRepository;
     private final LegacyOrderItemsMigrator legacyOrderItemsMigrator;
     private final JdbcTemplate jdbcTemplate;
+    private final StaffUserRepository staffUserRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final String adminPassword;
+    private final String managerPassword;
+    private final String chefPassword;
+    private final String cashierPassword;
+    private final CategoryRepository categoryRepository;
 
     public SeedDataRunner(MenuRepository menuRepository, MenuItemRepository menuItemRepository,
                           ChefRepository chefRepository, CashierRepository cashierRepository,
                           CustomerRepository customerRepository, ManagerRepository managerRepository,
-                          LegacyOrderItemsMigrator legacyOrderItemsMigrator, JdbcTemplate jdbcTemplate) {
+                          LegacyOrderItemsMigrator legacyOrderItemsMigrator, JdbcTemplate jdbcTemplate,
+                          StaffUserRepository staffUserRepository, PasswordEncoder passwordEncoder,
+                          @Value("${ADMIN_PASSWORD:}") String adminPassword,
+                          @Value("${MANAGER_PASSWORD:}") String managerPassword,
+                          @Value("${CHEF_PASSWORD:}") String chefPassword,
+                          @Value("${CASHIER_PASSWORD:}") String cashierPassword,
+                          CategoryRepository categoryRepository) {
         this.menuRepository = menuRepository;
         this.menuItemRepository = menuItemRepository;
         this.chefRepository = chefRepository;
@@ -34,6 +50,13 @@ public class SeedDataRunner implements CommandLineRunner {
         this.managerRepository = managerRepository;
         this.legacyOrderItemsMigrator = legacyOrderItemsMigrator;
         this.jdbcTemplate = jdbcTemplate;
+        this.staffUserRepository = staffUserRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.adminPassword = adminPassword;
+        this.managerPassword = managerPassword;
+        this.chefPassword = chefPassword;
+        this.cashierPassword = cashierPassword;
+        this.categoryRepository = categoryRepository;
     }
 
     @Override
@@ -42,10 +65,6 @@ public class SeedDataRunner implements CommandLineRunner {
         if (menuRepository.count() == 0) menuRepository.save(new Menu());
         if (managerRepository.count() == 0) managerRepository.save(new Manager("Restaurant Manager"));
         Manager defaultManager = managerRepository.findAll().get(0);
-        menuItemRepository.findAll().forEach(item -> {
-            item.backfillLegacyOwnerAndAvailability(defaultManager);
-            menuItemRepository.save(item);
-        });
         if (menuItemRepository.count() == 0) {
             Menu menu = menuRepository.findAll().get(0);
             List.of(
@@ -68,12 +87,92 @@ public class SeedDataRunner implements CommandLineRunner {
             customerRepository.saveAll(List.of(
                     new Customer("Taylor Customer", menu), new Customer("Morgan Customer", menu)));
         }
+        backfillMenuCatalog(defaultManager);
+        seedStaffUsers();
         legacyOrderItemsMigrator.migrate();
         allowUnassignedChefForNewOrders();
         enforceManagerOwnershipConstraint();
     }
 
     private BigDecimal price(String value) { return new BigDecimal(value); }
+
+    private void seedStaffUsers() {
+        seedStaffUser("admin", adminPassword, StaffRole.ADMIN);
+        seedStaffUser("manager", managerPassword, StaffRole.MANAGER);
+        seedStaffUser("chef", chefPassword, StaffRole.CHEF);
+        seedStaffUser("cashier", cashierPassword, StaffRole.CASHIER);
+    }
+
+    private void seedStaffUser(String username, String configuredPassword, StaffRole role) {
+        if (staffUserRepository.findByUsernameIgnoreCase(username).isPresent()) return;
+        String password = configuredPassword == null || configuredPassword.isBlank()
+                ? generatePassword() : configuredPassword;
+        StaffUser user = new StaffUser(username, passwordEncoder.encode(password), role);
+        staffUserRepository.save(user);
+        if (configuredPassword == null || configuredPassword.isBlank()) {
+            System.out.printf("%n[SECURITY] Generated %s password: %s%n", role.name(), password);
+        }
+    }
+
+    private String generatePassword() {
+        SecureRandom random = new SecureRandom();
+        byte[] bytes = new byte[18];
+        random.nextBytes(bytes);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private void backfillMenuCatalog(Manager defaultManager) {
+        List<String> categoryNames = List.of(
+                "Starters", "Mains", "Pizza", "Burgers", "Sides", "Drinks", "Desserts");
+        for (int i = 0; i < categoryNames.size(); i++) {
+            String name = categoryNames.get(i);
+            int sortOrder = i;
+            categoryRepository.findByNameIgnoreCase(name).orElseGet(
+                    () -> categoryRepository.save(new Category(name, sortOrder)));
+        }
+
+        jdbcTemplate.update(
+                "UPDATE menu_item SET created_by_manager_id = COALESCE(created_by_manager_id, ?)",
+                defaultManager.getManagerID());
+        jdbcTemplate.update("UPDATE menu_item SET is_available = TRUE WHERE is_available IS NULL");
+        jdbcTemplate.update("UPDATE menu_item SET is_active = TRUE WHERE is_active IS NULL");
+
+        record CatalogValue(String name, String slug, String category, String description) {}
+        List<CatalogValue> values = List.of(
+                new CatalogValue("caesar salad", "caesar-salad", "Starters", "Crisp romaine, parmesan, croutons, and classic Caesar dressing."),
+                new CatalogValue("chocolate brownie", "chocolate-brownie", "Desserts", "A warm, fudgy chocolate brownie finished with rich cocoa."),
+                new CatalogValue("classic cheeseburger", "classic-cheeseburger", "Burgers", "Grilled beef, aged cheddar, crisp lettuce, and house sauce."),
+                new CatalogValue("fish and chips", "fish-and-chips", "Sides", "Golden battered fish served with crisp, seasoned fries."),
+                new CatalogValue("french fries", "french-fries", "Sides", "Hand-cut fries fried crisp and seasoned with sea salt."),
+                new CatalogValue("grilled chicken sandwich", "grilled-chicken-sandwich", "Burgers", "Tender grilled chicken with greens and herb mayonnaise."),
+                new CatalogValue("lemonade", "lemonade", "Drinks", "Fresh lemon juice balanced with a refreshing touch of sweetness."),
+                new CatalogValue("margherita pizza", "margherita-pizza", "Pizza", "Tomato, mozzarella, fresh basil, and olive oil."),
+                new CatalogValue("pepperoni pizza", "pepperoni-pizza", "Pizza", "Tomato and mozzarella topped with savory, spicy pepperoni."),
+                new CatalogValue("tomato basil soup", "tomato-basil-soup", "Starters", "Slow-simmered tomatoes blended with fresh basil."));
+
+        for (CatalogValue value : values) {
+            jdbcTemplate.update("""
+                    UPDATE menu_item mi
+                    SET mi.description = COALESCE(NULLIF(mi.description, ''), ?),
+                        mi.image_url = COALESCE(NULLIF(mi.image_url, ''), ?),
+                        mi.thumbnail_url = COALESCE(NULLIF(mi.thumbnail_url, ''), ?),
+                        mi.category_id = COALESCE(mi.category_id,
+                            (SELECT c.categoryid FROM category c WHERE LOWER(c.name) = LOWER(?) LIMIT 1))
+                    WHERE LOWER(TRIM(mi.name)) = LOWER(?)
+                    """, value.description(), "/seed-images/" + value.slug() + ".svg",
+                    "/seed-images/" + value.slug() + ".svg", value.category(), value.name());
+        }
+
+        try {
+            jdbcTemplate.update("""
+                    DELETE FROM menu_item
+                    WHERE LOWER(name) = 'tt'
+                      AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.item_id = menu_item.itemid)
+                    """);
+        } catch (RuntimeException ignored) {
+            // The legacy table may not exist yet while Hibernate is completing schema creation.
+        }
+    }
 
     private void allowUnassignedChefForNewOrders() {
         jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
@@ -92,7 +191,6 @@ public class SeedDataRunner implements CommandLineRunner {
     }
 
     private void enforceManagerOwnershipConstraint() {
-        menuItemRepository.flush();
         jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
             String product = connection.getMetaData().getDatabaseProductName();
             String statement = switch (product) {

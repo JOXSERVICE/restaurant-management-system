@@ -3,24 +3,25 @@ import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams 
 import api, { errorMessage, requireArray } from './api.js';
 import { AdminDashboard, AdminLogin, RequireAdmin } from './AdminApp.jsx';
 
-const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+const currencyCode = import.meta.env.VITE_CURRENCY_CODE || 'EGP';
+const money = (value) => new Intl.NumberFormat(undefined, {
+  style: 'currency',
+  currency: currencyCode,
+  maximumFractionDigits: 2,
+}).format(Number(value || 0));
 
 function Shell({ children }) {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <Link className="brand" to="/workspace">Table & Thyme<span>Restaurant Management</span></Link>
-        <nav aria-label="Role navigation" className="workspace-nav">
-          <Link to="/workspace/customer">Customer</Link>
-          <Link to="/workspace/chef">Chef</Link>
-          <Link to="/workspace/cashier">Cashier</Link>
-          <Link to="/workspace/manager">Manager</Link>
-          <Link to="/admin">Admin</Link>
-          <Link to="/login">Sign in</Link>
+        <Link className="brand" to="/">Table &amp; Thyme<span>Restaurant</span></Link>
+        <nav aria-label="Restaurant navigation" className="workspace-nav">
+          <Link to="/menu">Menu</Link>
+          <Link to="/track">Track my order</Link>
         </nav>
       </header>
       <main>{children}</main>
-      <footer>Restaurant Management System</footer>
+      <footer>Table &amp; Thyme <Link to="/staff/login" className="staff-footer-link">Staff</Link></footer>
     </div>
   );
 }
@@ -49,9 +50,8 @@ function Notice({ error, info }) {
 
 function CustomerPage() {
   const [menu, setMenu] = useState([]);
-  const [customers, setCustomers] = useState([]);
   const [cart, setCart] = useState({});
-  const [customerId, setCustomerId] = useState('');
+  const [customerName, setCustomerName] = useState('');
   const [orderType, setOrderType] = useState('DINE_IN');
   const [tableNumber, setTableNumber] = useState('');
   const [pickupAt, setPickupAt] = useState('');
@@ -69,13 +69,10 @@ function CustomerPage() {
   const readyToPay = order?.status === 'READY';
 
   useEffect(() => {
-    Promise.all([api.get('/menu'), api.get('/customers')])
-      .then(([menuResponse, customerResponse]) => {
+    api.get('/menu')
+      .then((menuResponse) => {
         const menuItems = requireArray(menuResponse.data, 'Menu');
-        const customerList = requireArray(customerResponse.data, 'Customer');
         setMenu(menuItems);
-        setCustomers(customerList);
-        setCustomerId(String(customerList[0]?.customerID || ''));
       })
       .catch((requestError) => setError(errorMessage(requestError)))
       .finally(() => setLoading(false));
@@ -85,7 +82,9 @@ function CustomerPage() {
     if (!order || order.status === 'PAID' || order.status === 'CANCELLED') return undefined;
     const timer = window.setInterval(async () => {
       try {
-        const response = await api.get(`/orders/${order.orderId}`);
+        const response = await api.get(`/orders/${order.orderId}/track`, {
+          params: { code: order.trackingCode },
+        });
         setOrder(response.data);
       } catch (requestError) {
         setError(errorMessage(requestError));
@@ -106,7 +105,7 @@ function CustomerPage() {
     setPlacingOrder(true);
     try {
       const response = await api.post('/orders', {
-        customerId: Number(customerId),
+        customerName: customerName.trim() || 'Guest',
         orderType,
         items: Object.entries(cart).map(([id, quantity]) => ({ itemId: Number(id), quantity })),
         ...(orderType === 'DINE_IN' ? { tableNumber: Number(tableNumber) } : { pickupAt }),
@@ -156,6 +155,7 @@ function CustomerPage() {
     try {
       const response = await api.post(`/orders/${order.orderId}/cancel`, {
         customerId: order.customerId,
+        trackingCode: order.trackingCode,
       });
       setOrder(response.data);
       setShowCancelConfirmation(false);
@@ -172,7 +172,6 @@ function CustomerPage() {
     <Shell>
       <section className="hero">
         <div>
-          <p className="eyebrow">CUSTOMER</p>
           <h1>Good food, <em>made easy.</em></h1>
           <p>Choose your favorites and let our kitchen take it from here.</p>
         </div>
@@ -206,8 +205,7 @@ function CustomerPage() {
           </> :
             order.status === 'CANCELLED' ? <p className="notice info">This order was cancelled and remains in the order history.</p> :
             readyToPay ? paymentRequested ?
-              <><p className="notice info">Payment requested. Please complete payment at the cashier.</p>
-                <Link className="button primary wide" to={`/workspace/cashier?orderId=${order.orderId}`}>Continue to cashier</Link></> :
+                <p className="notice info">Payment requested. Please complete payment at the cashier.</p> :
               <button className="button primary wide" onClick={requestPayment}>Request payment</button> :
               <p className="notice info">{order.status === 'NEW' ? 'Your order is in the kitchen queue.' : 'The kitchen is preparing your order. Payment is available when it is marked ready.'}</p>}
           <button className="button secondary" onClick={() => { setOrder(null); setPaymentRequested(false); }}>Start another order</button>
@@ -222,7 +220,11 @@ function CustomerPage() {
             <div className="menu-grid">
               {menu.map((item, index) => (
                 <article className="menu-card" key={item.itemID}>
-                  <div className={`dish-art dish-${index % 5}`} aria-hidden="true">{['🥪', '🍕', '🥗', '🍲', '🍰'][index % 5]}</div>
+                  <div className={`dish-art dish-${index % 5}`}>
+                    {item.imageUrl
+                      ? <img src={item.thumbnailUrl || item.imageUrl} alt={item.name} loading="lazy" />
+                      : <span aria-label={`${item.name} photo coming soon`}>Table &amp; Thyme</span>}
+                  </div>
                   <div className="dish-details">
                     <h3>{item.name}</h3>
                     <div className="dish-action"><strong>{money(item.price)}</strong>
@@ -241,10 +243,8 @@ function CustomerPage() {
             <p className="eyebrow">YOUR ORDER</p>
             <h2>Checkout</h2>
             <form onSubmit={placeOrder}>
-              <label>Customer
-                <select required value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
-                  {customers.map((customer) => <option key={customer.customerID} value={customer.customerID}>{customer.name}</option>)}
-                </select>
+              <label>Guest name <span>(optional)</span>
+                <input value={customerName} maxLength="80" onChange={(event) => setCustomerName(event.target.value)} placeholder="Guest" />
               </label>
               <fieldset>
                 <legend>Order type</legend>
@@ -257,7 +257,7 @@ function CustomerPage() {
                 <label>Table number<input required min="1" type="number" value={tableNumber} onChange={(event) => setTableNumber(event.target.value)} placeholder="e.g. 8" /></label> :
                 <label>Pickup time<input required type="datetime-local" value={pickupAt} onChange={(event) => setPickupAt(event.target.value)} /></label>}
               <div className="checkout-total"><span>Total</span><strong>{money(total)}</strong></div>
-              <button className="button primary wide" disabled={!quantities || !customerId || placingOrder}>
+              <button className="button primary wide" disabled={!quantities || placingOrder}>
                 {placingOrder ? 'Placing order…' : <>Place order <span aria-hidden="true">→</span></>}
               </button>
             </form>
@@ -704,7 +704,6 @@ function ReceiptPage() {
             <div className="receipt-meta"><span>Change</span><span>{money(receipt.change)}</span></div>
           </> : <>
             <div className="receipt-meta"><span>Card last four</span><span>•••• {receipt.cardLast4}</span></div>
-            <div className="receipt-meta"><span>Gateway reference</span><span>{receipt.gatewayReference}</span></div>
           </>}
           <p className="receipt-thanks">Thank you. Enjoy your meal.</p>
         </article>
@@ -716,20 +715,28 @@ function ReceiptPage() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/workspace" replace />} />
-      <Route path="/workspace" element={<CustomerPage />} />
-      <Route path="/workspace/customer" element={<CustomerPage />} />
-      <Route path="/workspace/chef" element={<ChefPage />} />
-      <Route path="/workspace/cashier" element={<CashierPage />} />
-      <Route path="/workspace/manager" element={<ManagerPage />} />
-      <Route path="/login" element={<AdminLogin />} />
-      <Route path="/admin" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
-      <Route path="/admin/login" element={<Navigate to="/login" replace />} />
-      <Route path="/customer" element={<Navigate to="/workspace/customer" replace />} />
-      <Route path="/chef" element={<Navigate to="/workspace/chef" replace />} />
-      <Route path="/cashier" element={<Navigate to="/workspace/cashier" replace />} />
+      <Route path="/" element={<CustomerPage />} />
+      <Route path="/menu" element={<CustomerPage />} />
+      <Route path="/track" element={<CustomerPage />} />
+      <Route path="/workspace" element={<Navigate to="/" replace />} />
+      <Route path="/workspace/customer" element={<Navigate to="/" replace />} />
+      <Route path="/staff/login" element={<AdminLogin />} />
+      <Route path="/staff/kitchen" element={<RequireAdmin roles={['CHEF', 'ADMIN']}><ChefPage /></RequireAdmin>} />
+      <Route path="/staff/cashier" element={<RequireAdmin roles={['CASHIER', 'ADMIN']}><CashierPage /></RequireAdmin>} />
+      <Route path="/staff/menu" element={<RequireAdmin roles={['MANAGER', 'ADMIN']}><ManagerPage /></RequireAdmin>} />
+      <Route path="/staff/admin" element={<RequireAdmin roles={['ADMIN']}><AdminDashboard /></RequireAdmin>} />
+      <Route path="/login" element={<Navigate to="/staff/login" replace />} />
+      <Route path="/admin" element={<Navigate to="/staff/admin" replace />} />
+      <Route path="/admin/login" element={<Navigate to="/staff/login" replace />} />
+      <Route path="/workspace/chef" element={<Navigate to="/staff/kitchen" replace />} />
+      <Route path="/workspace/cashier" element={<Navigate to="/staff/cashier" replace />} />
+      <Route path="/workspace/manager" element={<Navigate to="/staff/menu" replace />} />
+      <Route path="/customer" element={<Navigate to="/" replace />} />
+      <Route path="/chef" element={<Navigate to="/staff/kitchen" replace />} />
+      <Route path="/cashier" element={<Navigate to="/staff/cashier" replace />} />
       <Route path="/receipt/:orderId" element={<ReceiptPage />} />
-      <Route path="*" element={<Navigate to="/workspace" replace />} />
+      <Route path="/403" element={<Shell><section className="panel"><h1>Access denied</h1><p>You do not have permission to view this staff page.</p><Link className="button secondary" to="/">View customer site</Link></section></Shell>} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

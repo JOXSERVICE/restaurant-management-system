@@ -1,10 +1,5 @@
 package com.restaurant.service;
 
-import com.restaurant.domain.MenuItem;
-import com.restaurant.domain.Order;
-import com.restaurant.repository.MenuItemRepository;
-import com.restaurant.repository.OrderItemRepository;
-import com.restaurant.repository.OrderRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -15,48 +10,37 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class LegacyOrderItemsMigrator {
     private static final Logger log = LoggerFactory.getLogger(LegacyOrderItemsMigrator.class);
-
     private final JdbcTemplate jdbcTemplate;
-    private final OrderRepository orderRepository;
-    private final MenuItemRepository menuItemRepository;
-    private final OrderItemRepository orderItemRepository;
 
-    public LegacyOrderItemsMigrator(JdbcTemplate jdbcTemplate,
-                                    OrderRepository orderRepository, MenuItemRepository menuItemRepository,
-                                    OrderItemRepository orderItemRepository) {
+    public LegacyOrderItemsMigrator(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
-        this.orderRepository = orderRepository;
-        this.menuItemRepository = menuItemRepository;
-        this.orderItemRepository = orderItemRepository;
     }
 
     @Transactional
     public void migrate() {
         if (!legacyTableExists()) return;
 
-        var legacyLines = jdbcTemplate.query("""
-                SELECT order_id, item_id, COUNT(*) AS quantity
-                FROM order_menu_items
-                GROUP BY order_id, item_id
-                ORDER BY order_id, item_id
-                """, (row, index) -> new LegacyLine(
-                row.getLong("order_id"), row.getLong("item_id"), row.getInt("quantity")));
-
-        int migrated = 0;
-        for (LegacyLine line : legacyLines) {
-            Order order = orderRepository.findById(line.orderId())
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Legacy order item references missing order " + line.orderId()));
-            MenuItem menuItem = menuItemRepository.findById(line.itemId())
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Legacy order item references missing menu item " + line.itemId()));
-            if (orderItemRepository.findByOrderOrderIDAndMenuItemItemID(line.orderId(), line.itemId()).isPresent()) {
-                continue;
-            }
-            order.addOrIncreaseItem(menuItem, line.quantity());
-            orderRepository.save(order);
-            migrated++;
-        }
+        int migrated = jdbcTemplate.update("""
+                INSERT INTO order_items (order_id, item_id, quantity, item_name_snapshot, unit_price)
+                SELECT legacy.order_id, legacy.item_id, COUNT(*),
+                       menu.name, menu.price
+                FROM order_menu_items legacy
+                JOIN menu_item menu ON menu.itemid = legacy.item_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM order_items existing
+                    WHERE existing.order_id = legacy.order_id
+                      AND existing.item_id = legacy.item_id
+                )
+                GROUP BY legacy.order_id, legacy.item_id, menu.name, menu.price
+                """);
+        jdbcTemplate.update("""
+                UPDATE restaurant_orders ro
+                SET ro.total = COALESCE((
+                    SELECT SUM(oi.unit_price * oi.quantity)
+                    FROM order_items oi
+                    WHERE oi.order_id = ro.orderid
+                ), 0)
+                """);
         if (migrated > 0) {
             log.info("Migrated {} legacy order item line(s) from order_menu_items to order_items", migrated);
         }
@@ -69,10 +53,8 @@ public class LegacyOrderItemsMigrator {
                 while (tables.next()) {
                     if ("order_menu_items".equalsIgnoreCase(tables.getString("TABLE_NAME"))) return true;
                 }
-                return false;
             }
+            return false;
         }));
     }
-
-    private record LegacyLine(long orderId, long itemId, int quantity) {}
 }

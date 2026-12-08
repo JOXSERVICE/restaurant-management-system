@@ -30,6 +30,21 @@ services:
       DB_USER: ${DB_USER:-restaurant}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      MANAGER_PASSWORD: ${MANAGER_PASSWORD:-}
+      CHEF_PASSWORD: ${CHEF_PASSWORD:-}
+      CASHIER_PASSWORD: ${CASHIER_PASSWORD:-}
+      UPLOAD_DIR: /uploads
+      CURRENCY_CODE: ${CURRENCY_CODE:-EGP}
+      TAX_PERCENT: ${TAX_PERCENT:-0}
+      SERVICE_CHARGE_PERCENT: ${SERVICE_CHARGE_PERCENT:-0}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-4-5-20251001}
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-false}
+      ASSISTANT_MAX_TOKENS: ${ASSISTANT_MAX_TOKENS:-600}
+    volumes:
+      - uploads_data:/uploads
     depends_on:
       mysql:
         condition: service_healthy
@@ -41,6 +56,7 @@ services:
       context: ./frontend
       args:
         VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_CURRENCY_CODE: ${VITE_CURRENCY_CODE:-EGP}
     restart: unless-stopped
     depends_on:
       - backend
@@ -49,3 +65,4 @@ services:
 
 volumes:
   mysql_data:
+  uploads_data:

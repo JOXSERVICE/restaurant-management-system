@@ -16,7 +16,12 @@ public final class ApiDtos {
     public record MenuItemResponse(
             Long itemID, String name, String description, BigDecimal price,
             boolean available, boolean active, Long menuID,
-            Long createdByManagerID, Long lastModifiedByManagerID) {}
+            Long createdByManagerID, Long lastModifiedByManagerID,
+            Long categoryID, String categoryName, String imageUrl, String thumbnailUrl,
+            java.util.Set<com.restaurant.domain.MenuItemTag> tags,
+            java.util.Set<String> allergens, Integer prepTimeMinutes, Integer calories,
+            boolean chefsPick, boolean todaysSpecial, int sortOrder,
+            Integer dailyLimit, int soldTodayCount, com.restaurant.domain.MenuItemStatus status) {}
     public record CustomerResponse(Long customerID, String name) {}
     public record ChefResponse(Long chefID, String name) {}
     public record ManagerResponse(Long managerID, String name) {}
@@ -25,19 +30,27 @@ public final class ApiDtos {
     public record OrderItemResponse(
             Long itemID, String itemNameSnapshot, BigDecimal unitPrice, int quantity, BigDecimal lineTotal) {}
     public record OrderRequest(
-            @NotNull Long customerId,
+            Long customerId,
             @NotNull OrderType orderType,
             @NotEmpty List<@Valid OrderItemRequest> items,
             @Positive Integer tableNumber,
-            LocalDateTime pickupAt) {}
+            LocalDateTime pickupAt,
+            @Size(max = 80) String customerName) {}
     public record AddOrderItemRequest(@NotNull @Positive Long itemId, @NotNull @Positive Integer quantity) {}
-    public record CustomerCancellationRequest(@NotNull @Positive Long customerId) {}
+    public record CustomerCancellationRequest(
+            @NotNull @Positive Long customerId,
+            @Size(min = 16, max = 24) String trackingCode) {
+        public CustomerCancellationRequest(Long customerId) {
+            this(customerId, null);
+        }
+    }
     public record ChefAssignmentRequest(@NotNull @Positive Long chefId) {}
     public record OrderStatusRequest(@NotNull OrderStatus status) {}
     public record OrderResponse(
             Long orderId, OrderType orderType, OrderStatus status, BigDecimal total,
             Integer tableNumber, LocalDateTime pickupAt, LocalDateTime createdAt, LocalDateTime cancelledAt,
-            Long customerId, String customerName, Long chefId, List<OrderItemResponse> items) {}
+            Long customerId, String customerName, Long chefId, List<OrderItemResponse> items,
+            String trackingCode) {}
     public record MenuItemRequest(
             @NotBlank String name, String description, @NotNull @DecimalMin("0.01") BigDecimal price,
             @NotNull Boolean available, @NotNull @Positive Long menuId,
@@ -61,4 +74,12 @@ public final class ApiDtos {
             BigDecimal cashReceived, BigDecimal change, String gatewayReference,
             String cardLast4, LocalDateTime paidAt) {}
     public record ErrorResponse(String message) {}
+
+    public record LoginRequest(@NotBlank String username, @NotBlank String password) {}
+    public record LoginResponse(String accessToken, String username, String role, LocalDateTime lastLoginAt) {}
+    public record StaffUserResponse(Long userID, String username, String role, boolean enabled, LocalDateTime lastLoginAt) {}
+    public record PublicTrackingResponse(
+            Long orderId, OrderType orderType, OrderStatus status, BigDecimal total,
+            Integer tableNumber, LocalDateTime pickupAt, LocalDateTime createdAt,
+            List<OrderItemResponse> items) {}
 }

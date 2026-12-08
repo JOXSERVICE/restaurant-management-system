@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Entity
 @Table(name = "restaurant_orders")
@@ -44,6 +45,9 @@ public abstract class Order {
 
     @Column(name = "cancelled_at")
     private LocalDateTime cancelledAt;
+
+    @Column(name = "tracking_code", nullable = false, unique = true, length = 24)
+    private String trackingCode = UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
 
     protected Order() {}
 
@@ -100,4 +104,5 @@ public abstract class Order {
     public LocalDateTime getCancelledAt() { return cancelledAt; }
     public Payment getPayment() { return payment; }
     public void setPayment(Payment payment) { this.payment = payment; }
+    public String getTrackingCode() { return trackingCode; }
 }

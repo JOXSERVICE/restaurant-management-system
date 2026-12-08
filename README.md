@@ -1,6 +1,6 @@
 # Restaurant Management System
 
-Restaurant ordering, kitchen preparation, cashier payment, printed receipts, menu management, and order administration in a shared application. The stack is Spring Boot 3 / Java 17, React/Vite, and MySQL. Demo role navigation is not authorization; production requires backend authentication and role-based access control.
+Restaurant ordering, kitchen preparation, cashier payment, printed receipts, menu management, and order administration in a shared application. The stack is Spring Boot 3 / Java 17, React/Vite, and MySQL. Staff sign-in is available at `/staff/login`; public customers do not see staff navigation.
 
 ## Run locally
 
@@ -22,6 +22,10 @@ SPRING_PROFILES_ACTIVE=dev DB_USER=restaurant DB_PASSWORD=your-local-password mv
 ```
 
 The database URL, port, user, and password are configured by `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. The checked-in defaults use local host/root with an empty password for a typical developer MySQL install; no real credentials are included. Set a user/password with database-creation permissions before running against a secured MySQL server.
+
+## Menu images and backfill
+
+The startup backfill adds categories, descriptions, and branded placeholder assets for the ten original seeded dishes. It only sets an item image when `imageUrl` is empty, so a later manager upload is preserved. Real `.jpg`, `.png`, or `.webp` replacements can be placed in `backend/src/main/resources/static/seed-images/` using the exact item slugs listed in `IMAGE_CREDITS.md` if that file is present. The current SVG files are neutral placeholders, not claimed photographs.
 
 ### Frontend
 
@@ -50,7 +54,7 @@ docker compose logs -f backend
 
 Open `http://localhost` (or the configured `FRONTEND_PORT`). The frontend nginx container serves the Vite build and proxies `/api/` to the backend. Compose waits for the MySQL health check before starting the backend. The backend uses the `prod` profile (`ddl-auto=update`; SQL logging off). For manual, non-Docker artifacts, use `cd backend && mvn package` and `cd frontend && npm install && npm run build`.
 
-Visit `/login` to sign in to the Admin view. When `/api/auth/login` is not implemented, the demo-only credentials are `admin` / `admin1234`; the session is kept in `sessionStorage` and cleared on logout. Admin navigation links back to the operational workspace, and vice versa. Demo sign-in is only a frontend convenience, not API authorization. Backend endpoints do not enforce authentication, so do not expose them publicly until real backend authentication and authorization have been configured.
+Visit `/staff/login` to sign in. Initial staff accounts are `admin`, `manager`, `chef`, and `cashier`. Set `ADMIN_PASSWORD`, `MANAGER_PASSWORD`, `CHEF_PASSWORD`, and `CASHIER_PASSWORD` before startup for production. If a password is omitted, the backend generates a strong one once and prints it in the startup log. Use `JWT_SECRET` in every deployment. The JWT is returned by `POST /api/auth/login` and should be sent as `Authorization: Bearer <token>`.
 
 For a public domain, point DNS to the server and configure the host reverse proxy/TLS to forward requests to the frontend's HTTP port. Preserve `/api/` when proxying so nginx can route API calls to the backend. `VITE_API_URL=/api` is a same-origin URL and is the recommended deployment setting. Set `FRONTEND_ORIGIN` to the public frontend origin if a separate origin calls the backend directly.
 

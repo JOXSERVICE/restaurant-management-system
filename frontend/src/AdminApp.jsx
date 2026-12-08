@@ -3,8 +3,6 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import api, { errorMessage } from './api.js';
 
 const SESSION_KEY = 'restaurant-admin-session';
-const DEMO_USERNAME = 'admin';
-const DEMO_PASSWORD = 'admin1234';
 const STATUS_LABELS = {
   NEW: 'Pending',
   PREPARING: 'Preparing',
@@ -93,7 +91,12 @@ function normalizeOrders(data) {
 }
 
 function money(value) {
-  return `$${Number(value || 0).toFixed(2)}`;
+  const currencyCode = import.meta.env.VITE_CURRENCY_CODE || 'EGP';
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: currencyCode,
+    maximumFractionDigits: 2,
+  }).format(Number(value || 0));
 }
 
 function orderTypeLabel(type) {
@@ -110,8 +113,11 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 }
 
-export function RequireAdmin({ children }) {
-  return getSession() ? children : <Navigate to="/login" replace />;
+export function RequireAdmin({ children, roles }) {
+  const session = getSession();
+  if (!session) return <Navigate to="/staff/login" replace />;
+  if (roles && !roles.includes(session.role)) return <Navigate to="/403" replace />;
+  return children;
 }
 
 export function AdminLogin() {
@@ -121,7 +127,12 @@ export function AdminLogin() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  if (getSession()) return <Navigate to="/admin" replace />;
+  if (getSession()) {
+    const role = getSession().role;
+    const home = role === 'CHEF' ? '/staff/kitchen' : role === 'CASHIER'
+      ? '/staff/cashier' : role === 'MANAGER' ? '/staff/menu' : '/staff/admin';
+    return <Navigate to={home} replace />;
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -134,23 +145,18 @@ export function AdminLogin() {
     try {
       const response = await api.post('/auth/login', { username: username.trim(), password });
       const token = response.data?.token ?? response.data?.accessToken ?? null;
+      const role = response.data?.role || 'ADMIN';
       sessionStorage.setItem(SESSION_KEY, JSON.stringify({
         username: response.data?.username || username.trim(),
         token,
-        mode: 'backend',
+        role,
       }));
-      navigate('/admin', { replace: true });
+      navigate(role === 'CHEF' ? '/staff/kitchen'
+        : role === 'CASHIER' ? '/staff/cashier'
+        : role === 'MANAGER' ? '/staff/menu' : '/staff/admin', { replace: true });
     } catch (requestError) {
       const status = requestError.response?.status;
-      const endpointUnavailable = !status || status === 404 || status === 405;
-      if (endpointUnavailable && username.trim() === DEMO_USERNAME && password === DEMO_PASSWORD) {
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify({
-          username: DEMO_USERNAME,
-          token: null,
-          mode: 'demo',
-        }));
-        navigate('/admin', { replace: true });
-      } else if (status === 401 || status === 403) {
+      if (status === 401 || status === 403) {
         setError('Invalid username or password.');
       } else {
         setError(errorMessage(requestError));

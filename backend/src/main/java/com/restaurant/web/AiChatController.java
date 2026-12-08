@@ -20,6 +20,6 @@ public class AiChatController {
 
     @PostMapping("/chat")
     public AiChatResponse chat(@Valid @RequestBody AiChatRequest request) {
-        return aiChatService.answer(request.message().trim());
+        return aiChatService.answer(request);
     }
 }

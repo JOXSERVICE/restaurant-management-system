@@ -66,7 +66,7 @@ function Notice({ error, info }) {
   return null;
 }
 
-function AiChatAssistant() {
+function AiChatAssistant({ pageContext }) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([
     { role: 'assistant', text: 'Welcome to Table & Thyme. Ask me about our menu or how to order.' },
@@ -81,15 +81,19 @@ function AiChatAssistant() {
     setDraft('');
     setSending(true);
     try {
-      const response = await api.post('/ai/chat', { message });
+      const history = messages.slice(-8).map(({ role, text }) => ({ role, text }));
+      const response = await api.post('/ai/chat', { message, history, pageContext });
       setMessages((current) => [...current, {
         role: 'assistant',
         text: response.data?.reply || 'I could not find an answer just now. Please ask our staff.',
       }]);
     } catch {
+      const arabic = /\p{Script=Arabic}/u.test(message);
       setMessages((current) => [...current, {
         role: 'assistant',
-        text: 'I can’t connect right now. You can still browse the menu and place your order here.',
+        text: arabic
+          ? 'تعذر الاتصال بالمساعد الآن. يمكنك متابعة تصفح القائمة وإتمام طلبك هنا.'
+          : 'I can’t connect right now, but you can still browse the menu and place your order here.',
       }]);
     } finally {
       setSending(false);
@@ -108,12 +112,12 @@ function AiChatAssistant() {
           {sending && <p className="ai-message assistant">Thinking…</p>}
         </div>
         <div className="ai-quick-prompts">
-          {['What do you recommend?', 'Vegetarian options', 'How do I order?'].map((prompt) =>
+          {['What do you recommend?', 'Vegetarian options', 'How do I order?', 'ماذا تنصحني؟', 'كيف أطلب؟'].map((prompt) =>
             <button type="button" key={prompt} onClick={() => sendMessage(prompt)} disabled={sending}>{prompt}</button>)}
         </div>
         <form onSubmit={(event) => { event.preventDefault(); sendMessage(); }}>
           <input value={draft} maxLength="2000" onChange={(event) => setDraft(event.target.value)}
-            aria-label="Message the menu assistant" placeholder="Ask a question…" />
+            aria-label="Message the menu assistant" placeholder="Ask in English or Arabic…" />
           <button type="submit" className="button primary" disabled={!draft.trim() || sending}>Send</button>
         </form>
         <small className="ai-chat-note">AI assistant. Please confirm allergy details with our staff.</small>
@@ -145,6 +149,22 @@ function CustomerPage() {
   const quantities = Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
   const total = useMemo(() => menu.reduce((sum, item) => sum + Number(item.price) * (cart[item.itemID] || 0), 0), [menu, cart]);
   const readyToPay = order?.status === 'READY';
+  const assistantContext = {
+    menuItems: menu.map(({ name, price, description, available }) => ({ name, price, description, available })),
+    cartItems: menu.filter((item) => cart[item.itemID] > 0).map((item) => ({
+      name: item.name,
+      quantity: cart[item.itemID],
+      unitPrice: item.price,
+    })),
+    cartTotal: total,
+    orderType,
+    activeOrder: order ? {
+      orderId: order.orderId,
+      status: order.status,
+      orderType: order.orderType,
+      total: order.total,
+    } : null,
+  };
 
   useEffect(() => {
     api.get('/menu')
@@ -355,7 +375,7 @@ function CustomerPage() {
         onCancel={() => setShowCancelConfirmation(false)}
         busy={orderBusy}
       />}
-      <AiChatAssistant />
+      <AiChatAssistant pageContext={assistantContext} />
     </Shell>
   );
 }

@@ -103,7 +103,7 @@ All routes are relative to `/api`.
 | PATCH | `/menu/items/{id}/availability` | Change customer availability |
 | DELETE | `/menu/items/{id}?managerId=1` | Logically deactivate an item; does not delete history |
 | DELETE | `/menu/{id}?managerId=1` | Delete if never ordered; otherwise archive and return the reason |
-| POST | `/ai/chat` | Menu-aware assistant using `ANTHROPIC_API_KEY` when configured, with a local fallback otherwise |
+| POST | `/ai/chat` | Bilingual assistant with up to 8 history turns and current menu/cart/order context; uses `ANTHROPIC_API_KEY` when configured, with a context-driven local fallback otherwise |
 | GET | `/payments/pending` | List READY orders awaiting payment |
 | POST | `/payments/request` | Customer requests payment for a READY order |
 | POST | `/payments` | Pay by CASH or CARD; recalculates snapshot total and marks order PAID |

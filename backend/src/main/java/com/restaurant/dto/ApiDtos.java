@@ -59,7 +59,33 @@ public final class ApiDtos {
             @NotNull @Positive Long managerId) {}
     public record MenuItemDeleteResponse(Long itemID, boolean deleted, String message) {}
     public record MenuImageUploadResponse(String url) {}
-    public record AiChatRequest(@NotBlank @Size(max = 2000) String message) {}
+    public record AiChatHistoryMessage(
+            @NotBlank @Pattern(regexp = "user|assistant") String role,
+            @NotBlank @Size(max = 2000) String text) {}
+    public record AiMenuItemContext(
+            @NotBlank @Size(max = 160) String name,
+            @NotNull @DecimalMin("0.00") BigDecimal price,
+            @Size(max = 1000) String description,
+            boolean available) {}
+    public record AiCartItemContext(
+            @NotBlank @Size(max = 160) String name,
+            @Positive int quantity,
+            @NotNull @DecimalMin("0.00") BigDecimal unitPrice) {}
+    public record AiActiveOrderContext(
+            @Positive Long orderId,
+            @NotBlank @Size(max = 30) String status,
+            @Size(max = 20) String orderType,
+            @DecimalMin("0.00") BigDecimal total) {}
+    public record AiChatPageContext(
+            @Size(max = 100) List<@NotNull @Valid AiMenuItemContext> menuItems,
+            @Size(max = 50) List<@NotNull @Valid AiCartItemContext> cartItems,
+            @DecimalMin("0.00") BigDecimal cartTotal,
+            @Size(max = 20) String orderType,
+            @Valid AiActiveOrderContext activeOrder) {}
+    public record AiChatRequest(
+            @NotBlank @Size(max = 2000) String message,
+            @Size(max = 8) List<@NotNull @Valid AiChatHistoryMessage> history,
+            @Valid AiChatPageContext pageContext) {}
     public record AiChatResponse(String reply, boolean fallback) {}
     public record MenuItemAvailabilityRequest(
             @NotNull Boolean available, @NotNull @Positive Long managerId) {}

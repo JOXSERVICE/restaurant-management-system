@@ -183,7 +183,12 @@ function CustomerPage() {
         const response = await api.get(`/orders/${order.orderId}/track`, {
           params: { code: order.trackingCode },
         });
-        setOrder(response.data);
+        setOrder((current) => current ? {
+          ...current,
+          ...response.data,
+          customerId: response.data.customerId ?? current.customerId,
+          trackingCode: response.data.trackingCode ?? current.trackingCode,
+        } : response.data);
       } catch (requestError) {
         setError(errorMessage(requestError));
       }
@@ -248,6 +253,10 @@ function CustomerPage() {
 
   async function cancelOrder() {
     if (!order) return;
+    if (!order.customerId || !order.trackingCode) {
+      setError('This order is missing its customer cancellation details. Start a new order to continue.');
+      return;
+    }
     setOrderBusy(true);
     setError('');
     try {

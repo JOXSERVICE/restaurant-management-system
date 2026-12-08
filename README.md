@@ -27,6 +27,8 @@ The database URL, port, user, and password are configured by `DB_HOST`, `DB_PORT
 
 The startup backfill adds categories, descriptions, and branded placeholder assets for the ten original seeded dishes. It only sets an item image when `imageUrl` is empty, so a later manager upload is preserved. Real `.jpg`, `.png`, or `.webp` replacements can be placed in `backend/src/main/resources/static/seed-images/` using the exact item slugs listed in `IMAGE_CREDITS.md` if that file is present. The current SVG files are neutral placeholders, not claimed photographs.
 
+Manager image uploads are sent as `multipart/form-data` to `POST /api/menu/upload-image` with a `file` field. The backend validates JPEG, PNG, GIF, and BMP files (up to 10 MB and 12 megapixels), stores them in `UPLOAD_DIR` (default `./uploads`), and returns a public `/uploads/...` URL. The directory is exposed through Spring MVC and should be backed up; Docker Compose persists it in the `uploads_data` volume. Public `/seed-images/**` and `/uploads/**` requests are explicitly permitted by Spring Security before protected route matchers.
+
 ### Frontend
 
 In another terminal:
@@ -38,7 +40,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` for the customer workspace. The top navigation links Customer, Chef, Cashier, Manager, Admin, and Sign in views. Set `VITE_API_URL` in `frontend/.env` to the backend API base URL (default in the example: `http://localhost:8080/api`). CORS allows loopback and private-LAN HTTP origins for local development; set `FRONTEND_ORIGIN` to the explicit frontend origin for a public deployment or direct cross-origin API calls.
+Open `http://localhost:5173` for the customer site. Staff sign-in is at `/staff/login`; customer navigation does not expose staff pages. Set `VITE_API_URL` in `frontend/.env` to the backend API base URL (default in the example: `http://localhost:8080/api`). CORS allows loopback and private-LAN HTTP origins for local development; set `FRONTEND_ORIGIN` to the explicit frontend origin for a public deployment or direct cross-origin API calls.
 
 ## Docker deployment
 
@@ -95,10 +97,13 @@ All routes are relative to `/api`.
 | PUT | `/chef/orders/{id}/ready` | PREPARING → READY |
 | GET | `/managers`, `/menus` | List manager/menu records |
 | GET | `/menu/items` | List active and inactive items for managers |
-| POST | `/menu/items` | Create an item with manager/menu ownership |
-| PUT | `/menu/items/{id}` | Update an item name, description, price, or availability |
+| POST | `/menu/items` | Create an item with manager/menu ownership, description, and optional `imageUrl` |
+| PUT | `/menu/items/{id}` | Update an item name, required description, price, availability, and optional `imageUrl` |
+| POST | `/menu/upload-image` | Upload a validated image with multipart field `file`; returns `{ "url": "/uploads/..." }` |
 | PATCH | `/menu/items/{id}/availability` | Change customer availability |
 | DELETE | `/menu/items/{id}?managerId=1` | Logically deactivate an item; does not delete history |
+| DELETE | `/menu/{id}?managerId=1` | Delete if never ordered; otherwise archive and return the reason |
+| POST | `/ai/chat` | Menu-aware assistant using `ANTHROPIC_API_KEY` when configured, with a local fallback otherwise |
 | GET | `/payments/pending` | List READY orders awaiting payment |
 | POST | `/payments/request` | Customer requests payment for a READY order |
 | POST | `/payments` | Pay by CASH or CARD; recalculates snapshot total and marks order PAID |
@@ -121,7 +126,7 @@ Takeaway orders use an ISO local date-time `pickupAt`, for example `2026-03-19T1
 
 | Diagram element / flow | Backend mapping | Frontend mapping |
 |---|---|---|
-| Customer, view menu / menu request-list | `Customer`, `Menu`, `MenuItem`, `GET /menu`, `GET /customers` | Customer page menu and customer selector |
+| Customer, view menu / menu request-list | `Customer`, `Menu`, `MenuItem`, `GET /menu` | Public menu and guest checkout |
 | Select items, calculate total, place DineInOrder / TakeawayOrder | `Order`, `DineInOrder`, `TakeawayOrder`, `POST /orders`; total is computed from persisted menu prices | Menu cart, order type, table number / pickup time, confirmation |
 | Customer order ownership; chef's orders | `Customer.orders`, `Order.chef`, FIFO `KitchenQueueService`; `GET /orders`, `GET /orders/{id}`, `GET /chef/orders` | Customer confirmation polling; chef queue |
 | Prepare order and mark ready | `OrderStatus`, `PUT /chef/orders/{id}/prepare`, `PUT /chef/orders/{id}/ready` | Chef actions “Prepare order” and “Mark as ready” |

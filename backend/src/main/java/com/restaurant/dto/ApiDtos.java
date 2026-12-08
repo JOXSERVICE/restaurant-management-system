@@ -52,9 +52,15 @@ public final class ApiDtos {
             Long customerId, String customerName, Long chefId, List<OrderItemResponse> items,
             String trackingCode) {}
     public record MenuItemRequest(
-            @NotBlank String name, String description, @NotNull @DecimalMin("0.01") BigDecimal price,
+            @NotBlank String name, @NotBlank @Size(max = 1000) String description,
+            @Size(max = 2048) String imageUrl,
+            @NotNull @DecimalMin("0.01") BigDecimal price,
             @NotNull Boolean available, @NotNull @Positive Long menuId,
             @NotNull @Positive Long managerId) {}
+    public record MenuItemDeleteResponse(Long itemID, boolean deleted, String message) {}
+    public record MenuImageUploadResponse(String url) {}
+    public record AiChatRequest(@NotBlank @Size(max = 2000) String message) {}
+    public record AiChatResponse(String reply, boolean fallback) {}
     public record MenuItemAvailabilityRequest(
             @NotNull Boolean available, @NotNull @Positive Long managerId) {}
     public record PaymentRequest(

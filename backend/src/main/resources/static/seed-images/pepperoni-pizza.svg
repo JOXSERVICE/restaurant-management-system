@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900"><rect width="1200" height="900" fill="#17130f"/><circle cx="600" cy="430" r="280" fill="#c9a24d" opacity=".18"/><text x="600" y="420" text-anchor="middle" fill="#f4ead5" font-size="72" font-family="Georgia">Table &amp; Thyme</text><text x="600" y="510" text-anchor="middle" fill="#c9a24d" font-size="42" font-family="Arial">Pepperoni Pizza</text><text x="600" y="570" text-anchor="middle" fill="#aaa18f" font-size="24" font-family="Arial">Photo placeholder</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+  <defs>
+    <radialGradient id="table" cx="50%" cy="42%" r="75%"><stop stop-color="#60463a"/><stop offset="1" stop-color="#211715"/></radialGradient>
+    <radialGradient id="crust"><stop stop-color="#e9b86b"/><stop offset=".84" stop-color="#cf8c3d"/><stop offset="1" stop-color="#9c542b"/></radialGradient>
+    <radialGradient id="sauce"><stop stop-color="#c83a2a"/><stop offset="1" stop-color="#8b211d"/></radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="24"/></filter>
+  </defs>
+  <rect width="1200" height="900" fill="url(#table)"/>
+  <ellipse cx="610" cy="500" rx="360" ry="320" fill="#000" opacity=".45" filter="url(#shadow)"/>
+  <circle cx="600" cy="430" r="328" fill="#eee9dc"/>
+  <circle cx="600" cy="430" r="300" fill="url(#crust)"/>
+  <circle cx="600" cy="430" r="258" fill="url(#sauce)"/>
+  <g fill="#f1dfb8" opacity=".96">
+    <circle cx="485" cy="300" r="34"/><circle cx="675" cy="280" r="37"/>
+    <circle cx="780" cy="405" r="32"/><circle cx="710" cy="550" r="36"/>
+    <circle cx="510" cy="565" r="34"/><circle cx="405" cy="420" r="35"/>
+  </g>
+  <g fill="#a72d26" stroke="#e36b48" stroke-width="7">
+    <circle cx="550" cy="278" r="38"/><circle cx="615" cy="374" r="39"/>
+    <circle cx="730" cy="330" r="38"/><circle cx="760" cy="492" r="40"/>
+    <circle cx="615" cy="526" r="39"/><circle cx="460" cy="490" r="39"/>
+    <circle cx="485" cy="360" r="37"/><circle cx="535" cy="420" r="38"/>
+  </g>
+  <text x="600" y="820" text-anchor="middle" fill="#f6ead0" font-family="Georgia,serif" font-size="36">PEPPERONI · TOMATO · MOZZARELLA</text>
+</svg>

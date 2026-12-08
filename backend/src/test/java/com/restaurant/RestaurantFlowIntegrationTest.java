@@ -210,6 +210,42 @@ class RestaurantFlowIntegrationTest {
     }
 
     @Test
+    void menuDeleteHardDeletesUnreferencedItemsAndArchivesItemsWithOrderHistory() throws Exception {
+        long menuId = objectMapper.readTree(http.getForObject("/api/menus", String.class))
+                .get(0).get("menuID").asLong();
+        long managerId = managerRepository.findAll().get(0).getManagerID();
+        ResponseEntity<String> created = http.postForEntity("/api/menu/items",
+                Map.of("name", "Delete Me Item", "description", "A removable test dish",
+                        "imageUrl", "/seed-images/placeholder.svg", "price", 3.25,
+                        "available", true, "menuId", menuId, "managerId", managerId), String.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        JsonNode createdItem = objectMapper.readTree(created.getBody());
+        long deletableId = createdItem.get("itemID").asLong();
+        assertThat(createdItem.get("imageUrl").asText()).isEqualTo("/seed-images/placeholder.svg");
+
+        ResponseEntity<String> deleted = http.exchange("/api/menu/" + deletableId + "?managerId=" + managerId,
+                HttpMethod.DELETE, null, String.class);
+        assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(objectMapper.readTree(deleted.getBody()).get("deleted").asBoolean()).isTrue();
+        assertThat(menuItemRepository.existsById(deletableId)).isFalse();
+
+        ResponseEntity<String> historical = http.postForEntity("/api/menu/items",
+                Map.of("name", "Historical Test Item", "description", "Keep this for order history",
+                        "price", 4.25, "available", true, "menuId", menuId, "managerId", managerId), String.class);
+        long historicalItemId = objectMapper.readTree(historical.getBody()).get("itemID").asLong();
+        long customerId = customerRepository.findAll().get(0).getCustomerID();
+        http.postForEntity("/api/orders", Map.of(
+                "customerId", customerId, "orderType", "DINE_IN", "tableNumber", 19,
+                "items", List.of(Map.of("itemId", historicalItemId, "quantity", 1))), String.class);
+
+        ResponseEntity<String> archived = http.exchange(
+                "/api/menu/" + historicalItemId + "?managerId=" + managerId, HttpMethod.DELETE, null, String.class);
+        assertThat(archived.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(objectMapper.readTree(archived.getBody()).get("deleted").asBoolean()).isFalse();
+        assertThat(menuItemRepository.findById(historicalItemId).orElseThrow().isActive()).isFalse();
+    }
+
+    @Test
     void adminArchivesANewOrderWithoutDeletingItsHistory() throws Exception {
         JsonNode menu = objectMapper.readTree(http.getForObject("/api/menu", String.class));
         long customerId = objectMapper.readTree(http.getForObject("/api/customers", String.class))

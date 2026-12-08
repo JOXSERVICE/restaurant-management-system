@@ -1,6 +1,7 @@
 package com.restaurant.web;
 
 import com.restaurant.dto.ApiDtos.ErrorResponse;
+import com.restaurant.service.MenuImageStorageException;
 import com.restaurant.service.NotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -33,6 +34,12 @@ public class ApiExceptionHandler {
     @ExceptionHandler({DataIntegrityViolationException.class, PessimisticLockingFailureException.class})
     public ResponseEntity<ErrorResponse> conflict(RuntimeException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(new ErrorResponse("The requested change conflicts with the current order or payment state."));
+                .body(new ErrorResponse("The requested change conflicts with existing data (such as an item referenced by an order) or the current order/payment state."));
+    }
+
+    @ExceptionHandler(MenuImageStorageException.class)
+    public ResponseEntity<ErrorResponse> imageStorage(MenuImageStorageException exception) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(new ErrorResponse(exception.getMessage()));
     }
 }

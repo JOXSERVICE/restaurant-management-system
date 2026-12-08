@@ -4,11 +4,29 @@ import api, { errorMessage, requireArray } from './api.js';
 import { AdminDashboard, AdminLogin, RequireAdmin } from './AdminApp.jsx';
 
 const currencyCode = import.meta.env.VITE_CURRENCY_CODE || 'EGP';
+const apiBaseUrl = import.meta.env.VITE_API_URL || '/api';
 const money = (value) => new Intl.NumberFormat(undefined, {
   style: 'currency',
   currency: currencyCode,
   maximumFractionDigits: 2,
 }).format(Number(value || 0));
+
+function menuImageSource(path) {
+  if (!path) return null;
+  if (/^https?:\/\//i.test(path)) return path;
+  if (/^data:image\//i.test(path)) return path;
+  if (/^https?:\/\//i.test(apiBaseUrl)) {
+    const origin = apiBaseUrl.replace(/\/api\/?$/, '');
+    return new URL(path, origin).toString();
+  }
+  return path;
+}
+
+function hideBrokenMenuImage(event) {
+  event.currentTarget.hidden = true;
+  const fallback = event.currentTarget.nextElementSibling;
+  if (fallback) fallback.hidden = false;
+}
 
 function Shell({ children }) {
   return (
@@ -46,6 +64,66 @@ function Notice({ error, info }) {
   if (error) return <p className="notice error" role="alert">{error}</p>;
   if (info) return <p className="notice info" role="status">{info}</p>;
   return null;
+}
+
+function AiChatAssistant() {
+  const [open, setOpen] = useState(false);
+  const [messages, setMessages] = useState([
+    { role: 'assistant', text: 'Welcome to Table & Thyme. Ask me about our menu or how to order.' },
+  ]);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+
+  async function sendMessage(text = draft) {
+    const message = text.trim();
+    if (!message || sending) return;
+    setMessages((current) => [...current, { role: 'user', text: message }]);
+    setDraft('');
+    setSending(true);
+    try {
+      const response = await api.post('/ai/chat', { message });
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        text: response.data?.reply || 'I could not find an answer just now. Please ask our staff.',
+      }]);
+    } catch {
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        text: 'I can’t connect right now. You can still browse the menu and place your order here.',
+      }]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="ai-assistant">
+      {open && <section className="ai-chat-panel" aria-label="Table and Thyme assistant">
+        <header><div><strong>Menu assistant</strong><small>Ask about dishes or ordering</small></div>
+          <button type="button" aria-label="Close assistant" onClick={() => setOpen(false)}>×</button></header>
+        <div className="ai-chat-messages" aria-live="polite">
+          {messages.map((message, index) => <p className={`ai-message ${message.role}`} key={`${message.role}-${index}`}>
+            {message.text}
+          </p>)}
+          {sending && <p className="ai-message assistant">Thinking…</p>}
+        </div>
+        <div className="ai-quick-prompts">
+          {['What do you recommend?', 'Vegetarian options', 'How do I order?'].map((prompt) =>
+            <button type="button" key={prompt} onClick={() => sendMessage(prompt)} disabled={sending}>{prompt}</button>)}
+        </div>
+        <form onSubmit={(event) => { event.preventDefault(); sendMessage(); }}>
+          <input value={draft} maxLength="2000" onChange={(event) => setDraft(event.target.value)}
+            aria-label="Message the menu assistant" placeholder="Ask a question…" />
+          <button type="submit" className="button primary" disabled={!draft.trim() || sending}>Send</button>
+        </form>
+        <small className="ai-chat-note">AI assistant. Please confirm allergy details with our staff.</small>
+      </section>}
+      <button className="ai-chat-toggle" type="button" onClick={() => setOpen((value) => !value)}
+        aria-expanded={open} aria-label={open ? 'Close menu assistant' : 'Open menu assistant'}>
+        {open ? 'Close' : 'Ask us'}
+      </button>
+    </div>
+  );
 }
 
 function CustomerPage() {
@@ -222,11 +300,16 @@ function CustomerPage() {
                 <article className="menu-card" key={item.itemID}>
                   <div className={`dish-art dish-${index % 5}`}>
                     {item.imageUrl
-                      ? <img src={item.thumbnailUrl || item.imageUrl} alt={item.name} loading="lazy" />
-                      : <span aria-label={`${item.name} photo coming soon`}>Table &amp; Thyme</span>}
+                      ? <>
+                        <img src={menuImageSource(item.thumbnailUrl || item.imageUrl)} alt={item.name}
+                          loading="lazy" onError={hideBrokenMenuImage} />
+                        <span hidden>Table &amp; Thyme</span>
+                      </>
+                      : <span>Table &amp; Thyme</span>}
                   </div>
                   <div className="dish-details">
                     <h3>{item.name}</h3>
+                    {item.description && <p className="dish-description">{item.description}</p>}
                     <div className="dish-action"><strong>{money(item.price)}</strong>
                       <div className="quantity-control">
                         <button aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.itemID, -1)} disabled={!cart[item.itemID]}>−</button>
@@ -272,6 +355,7 @@ function CustomerPage() {
         onCancel={() => setShowCancelConfirmation(false)}
         busy={orderBusy}
       />}
+      <AiChatAssistant />
     </Shell>
   );
 }
@@ -484,11 +568,14 @@ function ManagerPage() {
   const [editingId, setEditingId] = useState(null);
   const [search, setSearch] = useState('');
   const [form, setForm] = useState({
-    name: '', description: '', price: '', available: true, menuId: '', managerId: '',
+    name: '', description: '', imageUrl: '/seed-images/placeholder.svg',
+    price: '', available: true, menuId: '', managerId: '',
   });
   const [pendingArchive, setPendingArchive] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -526,11 +613,38 @@ function ManagerPage() {
     setForm((current) => ({ ...current, [name]: value }));
   }
 
+  async function uploadImage(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const data = new FormData();
+    data.append('file', file);
+    setUploadingImage(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await api.post('/menu/upload-image', data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      if (typeof response.data?.url !== 'string' || !response.data.url.startsWith('/uploads/')) {
+        throw new Error('Image upload returned an invalid URL.');
+      }
+      setField('imageUrl', response.data.url);
+      setNotice('Image uploaded and preview updated.');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setUploadingImage(false);
+    }
+  }
+
   function editItem(item) {
     setEditingId(item.itemID);
     setForm({
       name: item.name,
       description: item.description || '',
+      imageUrl: item.imageUrl || '',
       price: String(item.price),
       available: item.available,
       menuId: String(item.menuID),
@@ -541,7 +655,7 @@ function ManagerPage() {
   function clearForm() {
     setEditingId(null);
     setForm({
-      name: '', description: '', price: '', available: true,
+      name: '', description: '', imageUrl: '/seed-images/placeholder.svg', price: '', available: true,
       menuId: String(menus[0]?.menuID || ''), managerId: String(managerId || ''),
     });
   }
@@ -597,6 +711,25 @@ function ManagerPage() {
     }
   }
 
+  async function deleteItem() {
+    if (!pendingDelete) return;
+    setSaving(true);
+    setError('');
+    try {
+      const response = await api.delete(`/menu/${pendingDelete.itemID}`, {
+        params: { managerId },
+      });
+      setNotice(response.data?.message || `${pendingDelete.name} was removed from the catalog.`);
+      if (editingId === pendingDelete.itemID) clearForm();
+      setPendingDelete(null);
+      await refresh();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Shell>
       <section className="page-heading">
@@ -619,8 +752,22 @@ function ManagerPage() {
           <form onSubmit={saveItem}>
             <label>Name<input required maxLength="160" value={form.name}
               onChange={(event) => setField('name', event.target.value)} placeholder="e.g. Truffle Mushroom Pizza" /></label>
-            <label>Description<textarea maxLength="1000" rows="3" value={form.description}
+            <label>Description<textarea required maxLength="1000" rows="3" value={form.description}
               onChange={(event) => setField('description', event.target.value)} placeholder="Ingredients or a short menu description" /></label>
+            <label>Image URL or app path<input required maxLength="2048" type="text" value={form.imageUrl}
+              onChange={(event) => setField('imageUrl', event.target.value)}
+              placeholder="/seed-images/margherita-pizza.svg" /></label>
+            <label>Upload image<input type="file" accept="image/*" onChange={uploadImage}
+              disabled={uploadingImage} aria-describedby="manager-image-upload-help" /></label>
+            <small id="manager-image-upload-help">
+              {uploadingImage ? 'Uploading image…' : 'JPEG, PNG, GIF, or BMP; maximum 10 MB and 12 megapixels.'}
+            </small>
+            <div className="manager-image-preview" aria-label="Menu item image preview">
+              {menuImageSource(form.imageUrl)
+                ? <><img src={menuImageSource(form.imageUrl)} alt="" onError={hideBrokenMenuImage} />
+                  <span hidden>Image preview unavailable</span></>
+                : <span>Image URL required</span>}
+            </div>
             <label>Price<input required type="number" min="0.01" step="0.01" value={form.price}
               onChange={(event) => setField('price', event.target.value)} /></label>
             <label>Menu<select required disabled={Boolean(editingId)} value={form.menuId}
@@ -630,7 +777,7 @@ function ManagerPage() {
             <label className="manager-availability"><input type="checkbox" checked={form.available}
               onChange={(event) => setField('available', event.target.checked)} /> Available to customers</label>
             <div className="manager-form-actions">
-              <button className="button primary" disabled={saving || !managerId}>{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add menu item'}</button>
+              <button className="button primary" disabled={saving || uploadingImage || !managerId}>{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add menu item'}</button>
               {editingId && <button className="button secondary" type="button" onClick={clearForm}>Cancel edit</button>}
             </div>
           </form>
@@ -645,7 +792,15 @@ function ManagerPage() {
             <div className="manager-table-scroll"><table className="manager-table">
               <thead><tr><th>ITEM</th><th>PRICE</th><th>AVAILABLE</th><th>ACTIVE</th><th>ACTIONS</th></tr></thead>
               <tbody>{filteredItems.map((item) => <tr key={item.itemID}>
-                <td><strong>{item.name}</strong><small>{item.description || 'No description'}</small></td>
+                <td><div className="manager-item-cell">
+                  <div className="manager-item-image">
+                    {menuImageSource(item.thumbnailUrl || item.imageUrl)
+                      ? <><img src={menuImageSource(item.thumbnailUrl || item.imageUrl)} alt="" onError={hideBrokenMenuImage} />
+                        <span hidden>No image</span></>
+                      : <span>No image</span>}
+                  </div>
+                  <div><strong>{item.name}</strong><small>{item.description || 'No description'}</small></div>
+                </div></td>
                 <td>{money(item.price)}</td>
                 <td><button className={`manager-toggle ${item.available ? 'on' : ''}`} onClick={() => toggleAvailability(item)}
                   disabled={!item.active} aria-label={`${item.available ? 'Make unavailable' : 'Make available'}: ${item.name}`}>
@@ -655,6 +810,8 @@ function ManagerPage() {
                 <td><div className="manager-row-actions">
                   <button className="button secondary" onClick={() => editItem(item)} disabled={!item.active}>Edit</button>
                   {item.active && <button className="button danger" onClick={() => setPendingArchive(item)}>Deactivate</button>}
+                  <button className="manager-delete-button" title={`Delete ${item.name}`}
+                    aria-label={`Delete ${item.name}`} onClick={() => setPendingDelete(item)}>X</button>
                 </div></td>
               </tr>)}</tbody>
             </table></div>}
@@ -667,6 +824,15 @@ function ManagerPage() {
         cancelLabel="Keep active"
         onConfirm={deactivateItem}
         onCancel={() => setPendingArchive(null)}
+      />}
+      {pendingDelete && <ConfirmDialog
+        title={`Delete ${pendingDelete.name}?`}
+        message="If this item has order history, it will be archived to preserve receipts. Otherwise it will be permanently deleted."
+        confirmLabel={saving ? 'Deleting…' : 'Delete item'}
+        cancelLabel="Keep item"
+        busy={saving}
+        onConfirm={deleteItem}
+        onCancel={() => !saving && setPendingDelete(null)}
       />}
     </Shell>
   );

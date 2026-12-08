@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+  <defs><linearGradient id="b" x2="1" y2="1"><stop stop-color="#29231b"/><stop offset="1" stop-color="#111318"/></linearGradient></defs>
+  <rect width="1200" height="900" fill="url(#b)"/><circle cx="600" cy="410" r="240" fill="none" stroke="#c7a969" stroke-width="5" opacity=".7"/>
+  <path d="M470 430h260M600 300v260" stroke="#c7a969" stroke-width="4" opacity=".7"/>
+  <text x="600" y="745" text-anchor="middle" fill="#e9ddb9" font-family="Georgia,serif" font-size="50">Table &amp; Thyme</text>
+</svg>

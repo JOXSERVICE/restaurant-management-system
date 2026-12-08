@@ -10,6 +10,7 @@ import java.util.Optional;
 
 public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
     Optional<OrderItem> findByOrderOrderIDAndMenuItemItemID(Long orderId, Long itemId);
+    boolean existsByMenuItemItemID(Long itemId);
 
     @Query("select coalesce(sum(item.unitPrice * item.quantity), 0) from OrderItem item where item.order.orderID = :orderId")
     BigDecimal calculateTotalForOrder(@Param("orderId") Long orderId);

@@ -48,13 +48,16 @@ public class SecurityConfig {
                         return;
                     }
                     auth
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/seed-images/**", "/uploads/**").permitAll()
                         .requestMatchers("/api/auth/login", "/api/auth/me").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/orders", "/api/orders/").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/orders/*/items").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/orders/*/cancel").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/orders/*/track").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/menu/items").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/menu/**", "/api/categories/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/ai/chat").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/orders").permitAll()
-                        .requestMatchers("/api/orders/*/track", "/api/orders/*/cancel").permitAll()
                         .requestMatchers("/api/assistant/**").permitAll()
                         .requestMatchers("/api/receipt/t/**").permitAll()
                         .requestMatchers("/api/chef/**").hasAnyRole("CHEF", "ADMIN")

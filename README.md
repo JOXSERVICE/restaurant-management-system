@@ -23,6 +23,15 @@ SPRING_PROFILES_ACTIVE=dev DB_USER=restaurant DB_PASSWORD=your-local-password mv
 
 The database URL, port, user, and password are configured by `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. The checked-in defaults use local host/root with an empty password for a typical developer MySQL install; no real credentials are included. Set a user/password with database-creation permissions before running against a secured MySQL server.
 
+The assistant tries Gemini first when `GEMINI_API_KEY` is set (or `GOOGLE_API_KEY` as an alias), then Anthropic when `ANTHROPIC_API_KEY` is set, and finally uses the local conversational fallback. Gemini defaults to `gemini-2.5-flash`; override it with `GEMINI_MODEL`. To start the backend with Gemini enabled and the default local MySQL connection:
+
+```sh
+cd backend
+GEMINI_API_KEY="your-gemini-api-key" mvn spring-boot:run
+```
+
+For a MySQL account other than the local default, provide the usual `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` variables on that command as well. Docker deployments can set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in `.env`.
+
 ## Menu images and backfill
 
 The startup backfill adds categories, descriptions, and branded placeholder assets for the ten original seeded dishes. It only sets an item image when `imageUrl` is empty, so a later manager upload is preserved. Real `.jpg`, `.png`, or `.webp` replacements can be placed in `backend/src/main/resources/static/seed-images/` using the exact item slugs listed in `IMAGE_CREDITS.md` if that file is present. The current SVG files are neutral placeholders, not claimed photographs.
@@ -103,7 +112,7 @@ All routes are relative to `/api`.
 | PATCH | `/menu/items/{id}/availability` | Change customer availability |
 | DELETE | `/menu/items/{id}?managerId=1` | Logically deactivate an item; does not delete history |
 | DELETE | `/menu/{id}?managerId=1` | Delete if never ordered; otherwise archive and return the reason |
-| POST | `/ai/chat` | Bilingual assistant with up to 8 history turns and current menu/cart/order context; uses `ANTHROPIC_API_KEY` when configured, with a context-driven local fallback otherwise |
+| POST | `/ai/chat` | Bilingual assistant with up to 8 history turns and current menu/cart/order context; tries Gemini, then Anthropic, then the context-driven local fallback |
 | GET | `/payments/pending` | List READY orders awaiting payment |
 | POST | `/payments/request` | Customer requests payment for a READY order |
 | POST | `/payments` | Pay by CASH or CARD; recalculates snapshot total and marks order PAID |
